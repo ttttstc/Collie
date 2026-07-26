@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 import type {
+  ExecutionWorkpad,
   MissionDraftInput,
   PlanProposal,
   RunRecoveryInput,
@@ -26,6 +27,13 @@ contextBridge.exposeInMainWorld('collie', {
     ipcRenderer.invoke('kernel:start-task-run', taskID, input),
   getExecutionState: (missionID: string) =>
     ipcRenderer.invoke('kernel:get-execution-state', missionID),
+  updateExecutionWorkpad: (
+    taskID: string,
+    workpad: Pick<
+      ExecutionWorkpad,
+      'steps' | 'verification_progress' | 'notes' | 'confusions' | 'handoff_summary'
+    >
+  ) => ipcRenderer.invoke('kernel:update-execution-workpad', taskID, workpad),
   listExecutionResources: () => ipcRenderer.invoke('kernel:list-execution-resources'),
   cancelRun: (runID: string) => ipcRenderer.invoke('kernel:cancel-run', runID),
   supplementRun: (runID: string, content: string) =>

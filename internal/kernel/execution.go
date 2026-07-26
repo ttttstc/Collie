@@ -28,6 +28,7 @@ type PromptContext struct {
 	Mission  MissionDraft
 	Plan     PlanVersion
 	Task     TaskRecord
+	Workpad  ExecutionWorkpad
 	Language string
 }
 
@@ -62,6 +63,22 @@ func PackageTaskPrompt(context PromptContext) (string, error) {
 	if context.Language == "en" {
 		language = "English"
 	}
+	workpadJSON, err := json.Marshal(struct {
+		Steps                []string `json:"steps"`
+		VerificationProgress []string `json:"verification_progress"`
+		Notes                []string `json:"notes"`
+		Confusions           []string `json:"confusions"`
+		HandoffSummary       string   `json:"handoff_summary"`
+	}{
+		Steps:                context.Workpad.Steps,
+		VerificationProgress: context.Workpad.VerificationProgress,
+		Notes:                context.Workpad.Notes,
+		Confusions:           context.Workpad.Confusions,
+		HandoffSummary:       context.Workpad.HandoffSummary,
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode execution workpad: %w", err)
+	}
 	return fmt.Sprintf(`你正在执行 Collie 计划版本 %d 中的一个独立 Task。
 
 角色：%s
@@ -82,6 +99,8 @@ Task 目标：%s
 完成要求：
 %s
 既定验证：
+%s
+执行工作台（仅供执行交接，不得修改正式计划或验收方案）：
 %s
 只处理当前 Task。不要擅自修改 Mission、计划、依赖或验收方案。
 结束前必须返回一个 JSON 对象，不要在 JSON 外添加文字。Schema：
@@ -114,6 +133,7 @@ Task 目标：%s
 		constraints.String(),
 		requirements.String(),
 		verification.String(),
+		string(workpadJSON),
 	), nil
 }
 
@@ -203,6 +223,17 @@ func materializeTasks(transaction *sql.Tx, version PlanVersion) error {
 				status,
 			); err != nil {
 				return fmt.Errorf("materialize task %q: %w", plannedTask.ID, err)
+			}
+			if _, err := transaction.Exec(
+				`INSERT INTO execution_workpads
+				 (task_id, steps_json, verification_progress_json, notes_json,
+				  confusions_json, handoff_summary, source_run_id,
+				  source_binding_id, revision, updated_at)
+				 VALUES (?, '[]', '[]', '[]', '[]', '', '', '', 1, ?)`,
+				materializedTaskID(version.ID, plannedTask.ID),
+				version.PublishedAt,
+			); err != nil {
+				return fmt.Errorf("materialize workpad %q: %w", plannedTask.ID, err)
 			}
 		}
 	}

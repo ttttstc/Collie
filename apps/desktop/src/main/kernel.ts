@@ -4,6 +4,7 @@ import type {
   Bootstrap,
   ExecutionResource,
   ExecutionState,
+  ExecutionWorkpad,
   MissionDraft,
   MissionDraftInput,
   PlanDraft,
@@ -109,6 +110,23 @@ export class KernelClient {
   async getExecutionState(missionID: string): Promise<ExecutionState> {
     return this.request<ExecutionState>(
       `/api/missions/${encodeURIComponent(missionID)}/execution-state`
+    )
+  }
+
+  async updateExecutionWorkpad(
+    taskID: string,
+    workpad: Pick<
+      ExecutionWorkpad,
+      'steps' | 'verification_progress' | 'notes' | 'confusions' | 'handoff_summary'
+    >
+  ): Promise<ExecutionWorkpad> {
+    return this.request<ExecutionWorkpad>(
+      `/api/tasks/${encodeURIComponent(taskID)}/workpad`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(workpad)
+      }
     )
   }
 

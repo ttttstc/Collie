@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import {
   App,
   type Bootstrap,
+  type ExecutionWorkpad,
   type RunRecoveryInput,
   type TaskRunInput,
   type MissionDraftInput,
@@ -77,6 +78,18 @@ async function start(): Promise<void> {
     }
     return window.collie.getExecutionState(missionID)
   }
+  const updateExecutionWorkpad = async (
+    taskID: string,
+    workpad: Pick<
+      ExecutionWorkpad,
+      'steps' | 'verification_progress' | 'notes' | 'confusions' | 'handoff_summary'
+    >
+  ) => {
+    if (!window.collie) {
+      throw new Error('Kernel bridge unavailable')
+    }
+    return window.collie.updateExecutionWorkpad(taskID, workpad)
+  }
   const listExecutionResources = async () => {
     if (!window.collie) {
       return []
@@ -113,6 +126,7 @@ async function start(): Promise<void> {
         onPlanUpdate={updatePlan}
         onTaskRunStart={startTaskRun}
         onExecutionStateGet={getExecutionState}
+        onExecutionWorkpadUpdate={updateExecutionWorkpad}
         onExecutionResourcesGet={listExecutionResources}
         onRunCancel={cancelRun}
         onRunRecover={recoverRun}

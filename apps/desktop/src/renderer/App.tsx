@@ -19,6 +19,7 @@ import type {
   Bootstrap,
   ExecutionResource,
   ExecutionState,
+  ExecutionWorkpad,
   Language,
   MissionDraft,
   MissionDraftInput,
@@ -37,6 +38,7 @@ import './styles.css'
 
 export type {
   Bootstrap,
+  ExecutionWorkpad,
   Language,
   MissionDraft,
   MissionDraftInput,
@@ -60,6 +62,13 @@ interface AppProps {
   onPlanConfirm: (missionID: string) => Promise<PlanVersion>
   onTaskRunStart: (taskID: string, input: TaskRunInput) => Promise<RunRecord>
   onExecutionStateGet: (missionID: string) => Promise<ExecutionState>
+  onExecutionWorkpadUpdate?: (
+    taskID: string,
+    workpad: Pick<
+      ExecutionWorkpad,
+      'steps' | 'verification_progress' | 'notes' | 'confusions' | 'handoff_summary'
+    >
+  ) => Promise<ExecutionWorkpad>
   onExecutionResourcesGet?: () => Promise<ExecutionResource[]>
   onRunCancel: (runID: string) => Promise<void>
   onRunRecover: (runID: string, input: RunRecoveryInput) => Promise<RunRecord>
@@ -142,6 +151,19 @@ const messages = {
     progress: '执行进展',
     currentActivity: '当前活动',
     executionReport: '执行报告',
+    workpad: '执行工作台',
+    workpadSteps: '执行步骤',
+    workpadVerification: '验证进度',
+    workpadNotes: '说明',
+    workpadConfusions: '困惑与未知项',
+    workpadHandoff: '交接摘要',
+    workpadHint: '每行一项',
+    saveWorkpad: '保存工作台',
+    workpadSaved: '工作台已保存',
+    workpadFailed: '工作台保存失败。',
+    handoffSource: '最近交接来源',
+    bindingHistory: '执行绑定历史',
+    retryWithResource: '切换执行资源并重试',
     interventionHeading: '需要你处理',
     noInterventions: '当前没有待处理事项。',
     userInput: '补充输入',
@@ -262,6 +284,19 @@ const messages = {
     progress: 'Progress',
     currentActivity: 'Current activity',
     executionReport: 'Execution report',
+    workpad: 'Execution Workpad',
+    workpadSteps: 'Execution steps',
+    workpadVerification: 'Verification progress',
+    workpadNotes: 'Notes',
+    workpadConfusions: 'Confusions and unknowns',
+    workpadHandoff: 'Handoff summary',
+    workpadHint: 'One item per line',
+    saveWorkpad: 'Save Workpad',
+    workpadSaved: 'Workpad saved',
+    workpadFailed: 'Could not save the Workpad.',
+    handoffSource: 'Latest handoff source',
+    bindingHistory: 'Execution binding history',
+    retryWithResource: 'Switch resource and retry',
     interventionHeading: 'Needs attention',
     noInterventions: 'No pending interventions.',
     userInput: 'Additional input',
@@ -319,6 +354,7 @@ export function App({
   onMissionCreate,
   onMissionUpdate,
   onExecutionStateGet,
+  onExecutionWorkpadUpdate,
   onExecutionResourcesGet,
   onPlanConfirm,
   onPlanGenerate,
@@ -492,6 +528,35 @@ export function App({
     await onRunCancel(runID)
     const state = await onExecutionStateGet(missionID)
     setExecutionStates((current) => ({ ...current, [missionID]: state }))
+  }
+
+  const updateWorkpad = async (
+    missionID: string,
+    taskID: string,
+    workpad: Pick<
+      ExecutionWorkpad,
+      'steps' | 'verification_progress' | 'notes' | 'confusions' | 'handoff_summary'
+    >
+  ): Promise<ExecutionWorkpad> => {
+    if (!onExecutionWorkpadUpdate) {
+      throw new Error('Workpad bridge unavailable')
+    }
+    const updated = await onExecutionWorkpadUpdate(taskID, workpad)
+    setExecutionStates((current) => {
+      const state = current[missionID]
+      if (!state) return current
+      const workpads = state.workpads ?? []
+      return {
+        ...current,
+        [missionID]: {
+          ...state,
+          workpads: workpads.some((item) => item.task_id === taskID)
+            ? workpads.map((item) => item.task_id === taskID ? updated : item)
+            : [...workpads, updated]
+        }
+      }
+    })
+    return updated
   }
 
   return (
@@ -727,6 +792,7 @@ export function App({
               }
             }
             onStartTaskRun={startTaskRun}
+            onWorkpadUpdate={updateWorkpad}
             onRunCancel={cancelRun}
             onRunSupplement={onRunSupplement}
           />
@@ -1045,6 +1111,7 @@ function MissionOverview({
   onStartTaskRun,
   onRunCancel,
   onRunSupplement,
+  onWorkpadUpdate,
   onUpdatePlan,
   planState,
   runtimeProfiles
@@ -1065,6 +1132,14 @@ function MissionOverview({
   ) => Promise<void>
   onRunCancel: (missionID: string, runID: string) => Promise<void>
   onRunSupplement?: (runID: string, content: string) => Promise<void>
+  onWorkpadUpdate: (
+    missionID: string,
+    taskID: string,
+    workpad: Pick<
+      ExecutionWorkpad,
+      'steps' | 'verification_progress' | 'notes' | 'confusions' | 'handoff_summary'
+    >
+  ) => Promise<ExecutionWorkpad>
   onUpdatePlan: (missionID: string, proposal: PlanProposal) => Promise<PlanDraft>
   planState: PlanState
   runtimeProfiles: RuntimeProfile[]
@@ -1134,6 +1209,7 @@ function MissionOverview({
           onStart={onStartTaskRun}
           onCancel={onRunCancel}
           onSupplement={onRunSupplement}
+          onWorkpadUpdate={onWorkpadUpdate}
           runtimeProfiles={runtimeProfiles}
         />
       )}
@@ -1149,6 +1225,7 @@ function TaskExecutionPanel({
   onCancel,
   onStart,
   onSupplement,
+  onWorkpadUpdate,
   runtimeProfiles
 }: {
   copy: Copy
@@ -1158,6 +1235,14 @@ function TaskExecutionPanel({
   onCancel: (missionID: string, runID: string) => Promise<void>
   onStart: (missionID: string, taskID: string, input: TaskRunInput) => Promise<void>
   onSupplement?: (runID: string, content: string) => Promise<void>
+  onWorkpadUpdate: (
+    missionID: string,
+    taskID: string,
+    workpad: Pick<
+      ExecutionWorkpad,
+      'steps' | 'verification_progress' | 'notes' | 'confusions' | 'handoff_summary'
+    >
+  ) => Promise<ExecutionWorkpad>
   runtimeProfiles: RuntimeProfile[]
 }): React.JSX.Element {
   const availableRuntimes = runtimeProfiles.filter(
@@ -1213,6 +1298,30 @@ function TaskExecutionPanel({
           const status =
             copy.taskStatuses[task.status as keyof typeof copy.taskStatuses] ??
             task.status
+          const canStart = [
+            'ready',
+            'needs_attention',
+            'evidence_insufficient',
+            'failed',
+            'cancelled'
+          ].includes(task.status)
+          const workpad = executionState.workpads?.find(
+            (item) => item.task_id === task.id
+          ) ?? {
+            task_id: task.id,
+            steps: [],
+            verification_progress: [],
+            notes: [],
+            confusions: [],
+            handoff_summary: '',
+            source_run_id: '',
+            source_binding_id: '',
+            revision: 1,
+            updated_at: ''
+          }
+          const bindings = executionState.bindings?.filter(
+            (item) => item.task_id === task.id
+          ) ?? []
           return (
             <article className="task-card" key={task.id}>
               <div className="task-card-heading">
@@ -1245,7 +1354,16 @@ function TaskExecutionPanel({
                   )}
                 </dl>
               )}
-              {task.status === 'ready' && (
+              <WorkpadEditor
+                bindings={bindings}
+                copy={copy}
+                key={`${task.id}:${workpad.revision}`}
+                missionID={missionID}
+                onSave={onWorkpadUpdate}
+                taskID={task.id}
+                workpad={workpad}
+              />
+              {canStart && (
                 <div className="task-actions">
                   <label>
                     <span>{copy.executionRuntime}</span>
@@ -1288,7 +1406,13 @@ function TaskExecutionPanel({
                     onClick={() => void execute(task.id)}
                     type="button"
                   >
-                    {runningTaskID === task.id ? copy.executingTask : copy.executeTask}
+                    {
+                      runningTaskID === task.id
+                        ? copy.executingTask
+                        : task.status === 'ready'
+                          ? copy.executeTask
+                          : copy.retryWithResource
+                    }
                   </button>
                 </div>
               )}
@@ -1340,6 +1464,148 @@ function TaskExecutionPanel({
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
     </section>
+  )
+}
+
+function WorkpadEditor({
+  bindings,
+  copy,
+  missionID,
+  onSave,
+  taskID,
+  workpad
+}: {
+  bindings: NonNullable<ExecutionState['bindings']>
+  copy: Copy
+  missionID: string
+  onSave: (
+    missionID: string,
+    taskID: string,
+    workpad: Pick<
+      ExecutionWorkpad,
+      'steps' | 'verification_progress' | 'notes' | 'confusions' | 'handoff_summary'
+    >
+  ) => Promise<ExecutionWorkpad>
+  taskID: string
+  workpad: ExecutionWorkpad
+}): React.JSX.Element {
+  const [steps, setSteps] = useState(workpad.steps.join('\n'))
+  const [verification, setVerification] = useState(
+    workpad.verification_progress.join('\n')
+  )
+  const [notes, setNotes] = useState(workpad.notes.join('\n'))
+  const [confusions, setConfusions] = useState(workpad.confusions.join('\n'))
+  const [handoff, setHandoff] = useState(workpad.handoff_summary)
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
+  const lines = (value: string): string[] =>
+    value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean)
+  const save = async (): Promise<void> => {
+    setSaving(true)
+    setMessage('')
+    try {
+      await onSave(missionID, taskID, {
+        steps: lines(steps),
+        verification_progress: lines(verification),
+        notes: lines(notes),
+        confusions: lines(confusions),
+        handoff_summary: handoff.trim()
+      })
+      setMessage(copy.workpadSaved)
+    } catch {
+      setMessage(copy.workpadFailed)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const executorLabel = (
+    binding: NonNullable<ExecutionState['bindings']>[number]
+  ): string => {
+    if (binding.executor_type === 'local_cli') return copy.directCLI
+    return binding.executor_type === 'multica_agent'
+      ? copy.multiCAAgent
+      : copy.multiCASquad
+  }
+  return (
+    <details className="workpad">
+      <summary>{copy.workpad}</summary>
+      <div className="workpad-grid">
+        <label>
+          <span>{copy.workpadSteps}</span>
+          <textarea
+            onChange={(event) => setSteps(event.target.value)}
+            placeholder={copy.workpadHint}
+            rows={3}
+            value={steps}
+          />
+        </label>
+        <label>
+          <span>{copy.workpadVerification}</span>
+          <textarea
+            onChange={(event) => setVerification(event.target.value)}
+            placeholder={copy.workpadHint}
+            rows={3}
+            value={verification}
+          />
+        </label>
+        <label>
+          <span>{copy.workpadNotes}</span>
+          <textarea
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder={copy.workpadHint}
+            rows={3}
+            value={notes}
+          />
+        </label>
+        <label>
+          <span>{copy.workpadConfusions}</span>
+          <textarea
+            onChange={(event) => setConfusions(event.target.value)}
+            placeholder={copy.workpadHint}
+            rows={3}
+            value={confusions}
+          />
+        </label>
+        <label className="workpad-handoff">
+          <span>{copy.workpadHandoff}</span>
+          <textarea
+            onChange={(event) => setHandoff(event.target.value)}
+            rows={3}
+            value={handoff}
+          />
+        </label>
+      </div>
+      {workpad.source_run_id && (
+        <p className="workpad-source">
+          {copy.handoffSource}：{workpad.source_run_id}
+        </p>
+      )}
+      {bindings.length > 0 && (
+        <div className="binding-history">
+          <strong>{copy.bindingHistory}</strong>
+          <ul>
+            {bindings.map((binding) => (
+              <li key={binding.id}>
+                {binding.attempt} · {executorLabel(binding)} · {
+                  binding.executor_id || binding.runtime_id
+                }
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="workpad-actions">
+        <button
+          className="secondary-button"
+          disabled={saving}
+          onClick={() => void save()}
+          type="button"
+        >
+          {copy.saveWorkpad}
+        </button>
+        {message && <span>{message}</span>}
+      </div>
+    </details>
   )
 }
 

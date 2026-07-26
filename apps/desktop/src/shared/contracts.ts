@@ -189,6 +189,38 @@ export interface ExecutionState {
   tasks: TaskRecord[]
   runs: RunRecord[]
   interventions: InterventionRecord[]
+  workpads?: ExecutionWorkpad[]
+  bindings?: ExecutionBindingRecord[]
+}
+
+export interface ExecutionWorkpad {
+  task_id: string
+  steps: string[]
+  verification_progress: string[]
+  notes: string[]
+  confusions: string[]
+  handoff_summary: string
+  source_run_id: string
+  source_binding_id: string
+  revision: number
+  updated_at: string
+}
+
+export interface ExecutionBindingRecord {
+  id: string
+  mission_id: string
+  task_id: string
+  run_id: string
+  attempt: number
+  executor_type: 'local_cli' | 'multica_agent' | 'multica_squad'
+  executor_id: string
+  runtime_id: string
+  workspace: string
+  model: string
+  thinking_level: string
+  external_task_id: string
+  external_issue_id: string
+  created_at: string
 }
 
 export interface InterventionRecord {

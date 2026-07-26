@@ -475,6 +475,16 @@ test('用户用单 Agent CLI 执行 Task 并停在待验证状态', async () => 
     status: 'ready',
     revision: 1
   }
+  const updateWorkpad = vi.fn().mockImplementation(
+    async (taskID: string, workpad: Record<string, unknown>) => ({
+      task_id: taskID,
+      ...workpad,
+      source_run_id: '',
+      source_binding_id: '',
+      revision: 2,
+      updated_at: '2026-07-27T00:00:30Z'
+    })
+  )
   const startTaskRun = vi.fn().mockResolvedValue({
     id: 'run-1',
     mission_id: mission.id,
@@ -554,10 +564,28 @@ test('用户用单 Agent CLI 执行 Task 并停在待验证状态', async () => 
           }
         },
         execution_states: {
-          [mission.id]: { tasks: [readyTask], runs: [], interventions: [] }
+          [mission.id]: {
+            tasks: [readyTask],
+            runs: [],
+            interventions: [],
+            workpads: [{
+              task_id: readyTask.id,
+              steps: ['完成数据层'],
+              verification_progress: [],
+              notes: [],
+              confusions: [],
+              handoff_summary: '',
+              source_run_id: '',
+              source_binding_id: '',
+              revision: 1,
+              updated_at: '2026-07-27T00:00:00Z'
+            }],
+            bindings: []
+          }
         }
       }}
       onExecutionStateGet={getExecutionState}
+      onExecutionWorkpadUpdate={updateWorkpad}
       onMissionCreate={vi.fn()}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={vi.fn()}
@@ -571,6 +599,16 @@ test('用户用单 Agent CLI 执行 Task 并停在待验证状态', async () => 
   )
 
   await user.click(screen.getByRole('button', { name: /交付桌面闭环/ }))
+  await user.click(screen.getByText('执行工作台'))
+  await user.type(screen.getByRole('textbox', { name: '说明' }), '保持最小实现')
+  await user.click(screen.getByRole('button', { name: '保存工作台' }))
+  expect(updateWorkpad).toHaveBeenCalledWith(
+    readyTask.id,
+    expect.objectContaining({
+      steps: ['完成数据层'],
+      notes: ['保持最小实现']
+    })
+  )
   await user.click(screen.getByRole('button', { name: '开始执行' }))
 
   expect(startTaskRun).toHaveBeenCalledWith('task-1', {

@@ -176,8 +176,10 @@ Collie 的 Reconciler 将外部状态视为 Observation，而不是权威状态�
 
 - 每个 Task 拥有一个跨 Run 持久化的 Execution Workpad。
 - Workpad 保存执行步骤、验证进展、Notes、Confusions 和 Handoff Summary。
+- Workpad 以 `task_id` 作为唯一身份，保存修订号、最近更新时间、最近来源 Run 与 Execution Binding；Execution Report 结束时原子合并已完成工作、验证结果、问题、未知项和 Handoff Summary。
 - Mission 目标、正式计划、完成要求和 Acceptance Plan 仍由对应权威模型拥有，Workpad 不得替代或静默修改它们。
 - 切换执行者时，将 Workpad 和 Handoff Summary 封装进下一次 Task Execution Request。
+- 需要返工的 Task 可选择新的直接 CLI、MultiCA Agent 或 Squad 创建新 Attempt；旧 Run、旧绑定和交接来源保留，不覆盖历史。
 
 ### Reconciler 与状态
 

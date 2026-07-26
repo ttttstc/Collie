@@ -219,6 +219,25 @@ func (s *Store) initialize() error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS interventions_mission_open
 		 ON interventions (mission_id, status, created_at)`,
+		`CREATE TABLE IF NOT EXISTS execution_workpads (
+			task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+			steps_json TEXT NOT NULL,
+			verification_progress_json TEXT NOT NULL,
+			notes_json TEXT NOT NULL,
+			confusions_json TEXT NOT NULL,
+			handoff_summary TEXT NOT NULL,
+			source_run_id TEXT NOT NULL,
+			source_binding_id TEXT NOT NULL,
+			revision INTEGER NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`INSERT OR IGNORE INTO execution_workpads
+		 (task_id, steps_json, verification_progress_json, notes_json,
+		  confusions_json, handoff_summary, source_run_id, source_binding_id,
+		  revision, updated_at)
+		 SELECT id, '[]', '[]', '[]', '[]', '', '', '', 1,
+		        strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		 FROM tasks`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {

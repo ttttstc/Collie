@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { KernelClient, KernelSupervisor } from './kernel'
 import type {
+  ExecutionWorkpad,
   MissionDraftInput,
   PlanProposal,
   RunRecoveryInput,
@@ -104,6 +105,17 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     'kernel:get-execution-state',
     (_event, missionID: string) => client.getExecutionState(missionID)
+  )
+  ipcMain.handle(
+    'kernel:update-execution-workpad',
+    (
+      _event,
+      taskID: string,
+      workpad: Pick<
+        ExecutionWorkpad,
+        'steps' | 'verification_progress' | 'notes' | 'confusions' | 'handoff_summary'
+      >
+    ) => client.updateExecutionWorkpad(taskID, workpad)
   )
   ipcMain.handle('kernel:list-execution-resources', () =>
     client.listExecutionResources()

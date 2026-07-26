@@ -114,6 +114,8 @@ func (s *Server) Handler() http.Handler {
 	)
 	mux.HandleFunc("GET /api/missions/{missionID}/plan-state", s.getPlanState)
 	mux.HandleFunc("POST /api/tasks/{taskID}/runs", s.startTaskRun)
+	mux.HandleFunc("GET /api/tasks/{taskID}/workpad", s.getExecutionWorkpad)
+	mux.HandleFunc("PUT /api/tasks/{taskID}/workpad", s.updateExecutionWorkpad)
 	mux.HandleFunc("POST /api/runs/{runID}/cancel", s.cancelRun)
 	mux.HandleFunc("POST /api/runs/{runID}/input", s.supplementRun)
 	mux.HandleFunc("POST /api/runs/{runID}/recover", s.recoverRun)
@@ -549,10 +551,16 @@ func (s *Server) startTaskRun(writer http.ResponseWriter, request *http.Request)
 		writeError(writer, err)
 		return
 	}
+	workpad, err := s.store.GetExecutionWorkpad(task.ID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
 	prompt, err := PackageTaskPrompt(PromptContext{
 		Mission:  mission,
 		Plan:     *planState.CurrentVersion,
 		Task:     task,
+		Workpad:  workpad,
 		Language: settings.Language,
 	})
 	if err != nil {
@@ -679,9 +687,14 @@ func (s *Server) recoverRun(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, err)
 		return
 	}
+	workpad, err := s.store.GetExecutionWorkpad(task.ID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
 	prompt, err := PackageTaskPrompt(PromptContext{
 		Mission: mission, Plan: *planState.CurrentVersion, Task: task,
-		Language: settings.Language,
+		Workpad: workpad, Language: settings.Language,
 	})
 	if err != nil {
 		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
@@ -713,6 +726,39 @@ func (s *Server) recoverRun(writer http.ResponseWriter, request *http.Request) {
 		)
 	}
 	writeJSON(writer, http.StatusAccepted, run)
+}
+
+func (s *Server) getExecutionWorkpad(writer http.ResponseWriter, request *http.Request) {
+	workpad, err := s.store.GetExecutionWorkpad(request.PathValue("taskID"))
+	if errors.Is(err, ErrTaskNotReady) {
+		writeJSON(writer, http.StatusNotFound, map[string]string{"error": "task workpad was not found"})
+		return
+	}
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, workpad)
+}
+
+func (s *Server) updateExecutionWorkpad(writer http.ResponseWriter, request *http.Request) {
+	var input ExecutionWorkpadInput
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 256<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid workpad"})
+		return
+	}
+	workpad, err := s.store.updateExecutionWorkpad(request.PathValue("taskID"), input)
+	if errors.Is(err, ErrTaskNotReady) {
+		writeJSON(writer, http.StatusNotFound, map[string]string{"error": "task workpad was not found"})
+		return
+	}
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, workpad)
 }
 
 func (s *Server) cancelRun(writer http.ResponseWriter, request *http.Request) {

@@ -145,11 +145,31 @@ type RecoveryRunContext struct {
 	ResumeSessionID string
 }
 
+// ExecutionBindingRecord is one immutable Task-to-executor assignment attempt.
+type ExecutionBindingRecord struct {
+	ID              string `json:"id"`
+	MissionID       string `json:"mission_id"`
+	TaskID          string `json:"task_id"`
+	RunID           string `json:"run_id"`
+	Attempt         int    `json:"attempt"`
+	ExecutorType    string `json:"executor_type"`
+	ExecutorID      string `json:"executor_id"`
+	RuntimeID       string `json:"runtime_id"`
+	Workspace       string `json:"workspace"`
+	Model           string `json:"model"`
+	ThinkingLevel   string `json:"thinking_level"`
+	ExternalTaskID  string `json:"external_task_id"`
+	ExternalIssueID string `json:"external_issue_id"`
+	CreatedAt       string `json:"created_at"`
+}
+
 // ExecutionState is the desktop projection for Tasks and Runs.
 type ExecutionState struct {
-	Tasks         []TaskRecord         `json:"tasks"`
-	Runs          []RunRecord          `json:"runs"`
-	Interventions []InterventionRecord `json:"interventions"`
+	Tasks         []TaskRecord             `json:"tasks"`
+	Runs          []RunRecord              `json:"runs"`
+	Interventions []InterventionRecord     `json:"interventions"`
+	Workpads      []ExecutionWorkpad       `json:"workpads"`
+	Bindings      []ExecutionBindingRecord `json:"bindings"`
 }
 
 // ErrTaskNotReady prevents duplicate or dependency-violating execution.
@@ -257,8 +277,16 @@ func (s *Store) StartRunWithOptions(
 		return RunRecord{}, fmt.Errorf("begin run: %w", err)
 	}
 	defer transaction.Rollback()
+	if err := transaction.QueryRow(
+		`SELECT COALESCE(MAX(attempt), 0) + 1 FROM runs WHERE task_id = ?`,
+		task.ID,
+	).Scan(&run.Attempt); err != nil {
+		return RunRecord{}, fmt.Errorf("next run attempt: %w", err)
+	}
 	result, err := transaction.Exec(
-		`UPDATE tasks SET status = 'running' WHERE id = ? AND status = 'ready'`,
+		`UPDATE tasks SET status = 'running'
+		 WHERE id = ? AND status IN
+		 ('ready', 'needs_attention', 'evidence_insufficient', 'failed', 'cancelled')`,
 		task.ID,
 	)
 	if err != nil {
@@ -271,14 +299,15 @@ func (s *Store) StartRunWithOptions(
 	if _, err := transaction.Exec(
 		`INSERT INTO execution_bindings
 		 (id, task_id, executor_type, runtime_id, workspace, model,
-		  thinking_level, created_at)
-		 VALUES (?, ?, 'local_cli', ?, ?, ?, ?, ?)`,
+		  thinking_level, executor_id, created_at)
+		 VALUES (?, ?, 'local_cli', ?, ?, ?, ?, ?, ?)`,
 		bindingID,
 		task.ID,
 		runtimeID,
 		workspace,
 		model,
 		thinkingLevel,
+		runtimeID,
 		now,
 	); err != nil {
 		return RunRecord{}, fmt.Errorf("create execution binding: %w", err)
@@ -288,16 +317,27 @@ func (s *Store) StartRunWithOptions(
 		 (id, mission_id, task_id, binding_id, attempt, status, progress_summary,
 		  current_activity, last_activity_at, session_id, report_json, error,
 		  started_at, finished_at)
-		 VALUES (?, ?, ?, ?, 1, 'submitted', ?, '', ?, '', NULL, '', ?, NULL)`,
+		 VALUES (?, ?, ?, ?, ?, 'submitted', ?, '', ?, '', NULL, '', ?, NULL)`,
 		run.ID,
 		run.MissionID,
 		run.TaskID,
 		run.BindingID,
+		run.Attempt,
 		run.ProgressSummary,
 		now,
 		now,
 	); err != nil {
 		return RunRecord{}, fmt.Errorf("create run: %w", err)
+	}
+	if run.Attempt > 1 {
+		if _, err := transaction.Exec(
+			`UPDATE interventions SET status = 'resolved', resolved_at = ?
+			 WHERE task_id = ? AND status = 'open'`,
+			now,
+			task.ID,
+		); err != nil {
+			return RunRecord{}, fmt.Errorf("resolve retry interventions: %w", err)
+		}
 	}
 	if err := appendMissionEvent(
 		transaction,
@@ -346,8 +386,16 @@ func (s *Store) StartExternalRun(
 		return RunRecord{}, fmt.Errorf("begin external run: %w", err)
 	}
 	defer transaction.Rollback()
+	if err := transaction.QueryRow(
+		`SELECT COALESCE(MAX(attempt), 0) + 1 FROM runs WHERE task_id = ?`,
+		task.ID,
+	).Scan(&run.Attempt); err != nil {
+		return RunRecord{}, fmt.Errorf("next external run attempt: %w", err)
+	}
 	result, err := transaction.Exec(
-		`UPDATE tasks SET status = 'running' WHERE id = ? AND status = 'ready'`,
+		`UPDATE tasks SET status = 'running'
+		 WHERE id = ? AND status IN
+		 ('ready', 'needs_attention', 'evidence_insufficient', 'failed', 'cancelled')`,
 		task.ID,
 	)
 	if err != nil {
@@ -375,16 +423,27 @@ func (s *Store) StartExternalRun(
 		 (id, mission_id, task_id, binding_id, attempt, status, progress_summary,
 		  current_activity, last_activity_at, session_id, report_json, error,
 		  started_at, finished_at, external_task_id, external_issue_id)
-		 VALUES (?, ?, ?, ?, 1, 'submitted', ?, '', ?, '', NULL, '', ?, NULL, '', '')`,
+		 VALUES (?, ?, ?, ?, ?, 'submitted', ?, '', ?, '', NULL, '', ?, NULL, '', '')`,
 		run.ID,
 		run.MissionID,
 		run.TaskID,
 		run.BindingID,
+		run.Attempt,
 		run.ProgressSummary,
 		now,
 		now,
 	); err != nil {
 		return RunRecord{}, fmt.Errorf("create external run: %w", err)
+	}
+	if run.Attempt > 1 {
+		if _, err := transaction.Exec(
+			`UPDATE interventions SET status = 'resolved', resolved_at = ?
+			 WHERE task_id = ? AND status = 'open'`,
+			now,
+			task.ID,
+		); err != nil {
+			return RunRecord{}, fmt.Errorf("resolve external retry interventions: %w", err)
+		}
 	}
 	if err := appendMissionEvent(
 		transaction,
@@ -735,12 +794,14 @@ func (s *Store) FinishRun(
 	runStatus := "failed"
 	interventionKind := "run_failed"
 	errorMessage := result.Error
+	var parsedReport *ExecutionReport
 	if executionErr != nil {
 		errorMessage = executionErr.Error()
 	} else if result.Status == "completed" {
 		runStatus = "succeeded"
 		parsed, err := ParseExecutionReport(result.RawReport)
 		if err == nil {
+			parsedReport = &parsed
 			encoded, _ := json.Marshal(parsed)
 			reportJSON = string(encoded)
 			switch parsed.Outcome {
@@ -829,6 +890,16 @@ func (s *Store) FinishRun(
 			run.TaskID,
 		); err != nil {
 			return fmt.Errorf("resolve prior interventions: %w", err)
+		}
+	}
+	if taskAffected == 1 && parsedReport != nil {
+		if err := mergeExecutionReportIntoWorkpad(
+			transaction,
+			run,
+			*parsedReport,
+			now,
+		); err != nil {
+			return err
 		}
 	}
 	if taskAffected == 1 && interventionKind != "" {
@@ -932,7 +1003,62 @@ func (s *Store) GetExecutionState(missionID string) (ExecutionState, error) {
 	if err != nil {
 		return ExecutionState{}, err
 	}
-	return ExecutionState{Tasks: tasks, Runs: runs, Interventions: interventions}, nil
+	workpads, err := s.listExecutionWorkpads(missionID)
+	if err != nil {
+		return ExecutionState{}, err
+	}
+	bindings, err := s.listExecutionBindings(missionID)
+	if err != nil {
+		return ExecutionState{}, err
+	}
+	return ExecutionState{
+		Tasks: tasks, Runs: runs, Interventions: interventions,
+		Workpads: workpads, Bindings: bindings,
+	}, nil
+}
+
+func (s *Store) listExecutionBindings(
+	missionID string,
+) ([]ExecutionBindingRecord, error) {
+	rows, err := s.db.Query(
+		`SELECT b.id, r.mission_id, b.task_id, r.id, r.attempt,
+		        b.executor_type, b.executor_id, b.runtime_id, b.workspace,
+		        b.model, b.thinking_level, r.external_task_id,
+		        r.external_issue_id, b.created_at
+		 FROM execution_bindings b
+		 JOIN runs r ON r.binding_id = b.id
+		 WHERE r.mission_id = ?
+		 ORDER BY r.started_at, r.id`,
+		missionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list execution bindings: %w", err)
+	}
+	defer rows.Close()
+	bindings := []ExecutionBindingRecord{}
+	for rows.Next() {
+		var binding ExecutionBindingRecord
+		if err := rows.Scan(
+			&binding.ID,
+			&binding.MissionID,
+			&binding.TaskID,
+			&binding.RunID,
+			&binding.Attempt,
+			&binding.ExecutorType,
+			&binding.ExecutorID,
+			&binding.RuntimeID,
+			&binding.Workspace,
+			&binding.Model,
+			&binding.ThinkingLevel,
+			&binding.ExternalTaskID,
+			&binding.ExternalIssueID,
+			&binding.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan execution binding: %w", err)
+		}
+		bindings = append(bindings, binding)
+	}
+	return bindings, rows.Err()
 }
 
 func (s *Store) listInterventions(missionID string) ([]InterventionRecord, error) {
