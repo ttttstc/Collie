@@ -166,6 +166,7 @@ func (s *Store) initialize() error {
 			mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
 			plan_id TEXT NOT NULL REFERENCES plan_versions(id),
 			plan_version INTEGER NOT NULL,
+			logical_id TEXT NOT NULL DEFAULT '',
 			stage_id TEXT NOT NULL,
 			stage_position INTEGER NOT NULL,
 			task_position INTEGER NOT NULL,
@@ -174,7 +175,8 @@ func (s *Store) initialize() error {
 			role TEXT NOT NULL,
 			depends_on_json TEXT NOT NULL,
 			status TEXT NOT NULL,
-			revision INTEGER NOT NULL
+			revision INTEGER NOT NULL,
+			current INTEGER NOT NULL DEFAULT 1
 		)`,
 		`CREATE INDEX IF NOT EXISTS tasks_mission_order
 		 ON tasks (mission_id, stage_position, task_position)`,
@@ -249,6 +251,7 @@ func (s *Store) initialize() error {
 			external_ref TEXT NOT NULL,
 			summary TEXT NOT NULL,
 			validation_status TEXT NOT NULL,
+			reassessment_status TEXT NOT NULL DEFAULT 'valid',
 			snapshot_json TEXT NOT NULL,
 			collected_at TEXT NOT NULL
 		)`,
@@ -290,6 +293,30 @@ func (s *Store) initialize() error {
 			mock INTEGER NOT NULL,
 			decided_at TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS change_proposals (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+			base_plan_id TEXT NOT NULL REFERENCES plan_versions(id),
+			base_plan_version INTEGER NOT NULL,
+			advisor_runtime_id TEXT NOT NULL REFERENCES runtime_profiles(id),
+			reason TEXT NOT NULL,
+			level TEXT NOT NULL,
+			proposal_json TEXT NOT NULL,
+			approval_status TEXT NOT NULL,
+			approved_by TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			decided_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS change_proposals_mission
+		 ON change_proposals (mission_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS task_change_relations (
+			id TEXT PRIMARY KEY,
+			change_proposal_id TEXT NOT NULL REFERENCES change_proposals(id),
+			old_task_id TEXT NOT NULL REFERENCES tasks(id),
+			new_task_id TEXT NOT NULL DEFAULT '',
+			relation_type TEXT NOT NULL,
+			reason TEXT NOT NULL
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {
@@ -300,6 +327,26 @@ func (s *Store) initialize() error {
 		"execution_bindings",
 		"model",
 		"TEXT NOT NULL DEFAULT ''",
+	); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("tasks", "current", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("tasks", "logical_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(
+		`UPDATE tasks
+		 SET logical_id = substr(id, instr(id, '__') + 2)
+		 WHERE logical_id = '' AND instr(id, '__') > 0`,
+	); err != nil {
+		return fmt.Errorf("backfill task logical identity: %w", err)
+	}
+	if err := s.ensureColumn(
+		"evidence_references",
+		"reassessment_status",
+		"TEXT NOT NULL DEFAULT 'valid'",
 	); err != nil {
 		return err
 	}

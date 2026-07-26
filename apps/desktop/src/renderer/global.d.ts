@@ -1,6 +1,8 @@
 import type {
   Bootstrap,
   AcceptanceState,
+  ChangeProposal,
+  ChangeState,
   EvidenceInput,
   EvidenceReference,
   GateDecision,
@@ -50,6 +52,17 @@ declare global {
         input: GitHubEvidenceInput
       ): Promise<EvidenceReference[]>
       decideGate(gateID: string, input: GateDecisionInput): Promise<GateDecision>
+      generateChangeProposal(
+        missionID: string,
+        reason: string,
+        runtimeID: string
+      ): Promise<ChangeProposal>
+      getChangeState(missionID: string): Promise<ChangeState>
+      decideChangeProposal(
+        proposalID: string,
+        decision: 'approved' | 'rejected',
+        actor: string
+      ): Promise<PlanVersion | { status: 'rejected' }>
     }
   }
 }

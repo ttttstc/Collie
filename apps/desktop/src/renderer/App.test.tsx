@@ -1256,3 +1256,183 @@ test('Mission 首页从权威快照展示阶段与实时计数', () => {
   expect(missionRow).toHaveTextContent('执行中任务 1')
   expect(missionRow).toHaveTextContent('验收进度1/1')
 })
+
+test('用户审阅 Change Proposal 后人工发布计划版本 2', async () => {
+  const user = userEvent.setup()
+  const mission = {
+    id: 'mission-change',
+    title: '调整交付计划',
+    objective: '处理执行偏差',
+    scope: '桌面端',
+    constraints: [],
+    completion_requirements: [{ id: 'requirement-change', description: '回归通过' }],
+    status: 'planned' as const,
+    created_at: '2026-07-27T00:00:00Z',
+    updated_at: '2026-07-27T00:00:00Z'
+  }
+  const planProposal = {
+    summary: '保留实现并重新验证',
+    stages: [{
+      id: 'stage-change',
+      title: '修正阶段',
+      objective: '处理偏差',
+      tasks: [{
+        id: 'task-change',
+        title: '修正实现',
+        objective: '修复偏差',
+        role: 'implementation' as const,
+        depends_on: []
+      }]
+    }],
+    acceptance_plan: {
+      checks: [{
+        requirement_id: 'requirement-change',
+        verification_method: '运行回归测试',
+        required_evidence: '测试报告'
+      }],
+      gates: [{
+        id: 'gate-change',
+        title: '最终验收',
+        after_stage_id: 'stage-change',
+        approver: '负责人',
+        final: true
+      }]
+    }
+  }
+  const version1 = {
+    id: 'plan-change-v1',
+    mission_id: mission.id,
+    version: 1,
+    advisor_runtime_id: 'codex-default',
+    status: 'published' as const,
+    proposal: planProposal,
+    published_at: '2026-07-27T00:00:00Z'
+  }
+  const version2 = {
+    ...version1,
+    id: 'plan-change-v2',
+    version: 2,
+    published_at: '2026-07-27T00:02:00Z'
+  }
+  const task = {
+    id: 'plan-change-v1__task-change',
+    mission_id: mission.id,
+    plan_id: version1.id,
+    plan_version: 1,
+    stage_id: 'stage-change',
+    title: '修正实现',
+    objective: '修复偏差',
+    role: 'implementation' as const,
+    depends_on: [],
+    status: 'verifying',
+    revision: 1
+  }
+  const proposal = {
+    id: 'change-1',
+    mission_id: mission.id,
+    base_plan_id: version1.id,
+    base_plan_version: 1,
+    advisor_runtime_id: 'codex-default',
+    reason: '回归测试发现兼容性偏差',
+    document: {
+      summary: '保留实现并重新验证',
+      level: 'local' as const,
+      proposed_plan: planProposal,
+      task_changes: [{
+        existing_task_id: task.id,
+        proposed_task_id: 'task-change',
+        action: 'unchanged' as const,
+        reason: '实现目标不变',
+        rework: '补充回归测试'
+      }],
+      evidence_changes: [{
+        evidence_id: 'evidence-change',
+        status: 'reverify' as const,
+        reason: '新版本需要复验'
+      }],
+      requirement_impact: '完成要求不变，旧证据待复验',
+      suggested_action: '确认后发布版本 2'
+    },
+    approval_status: 'proposed' as const,
+    approved_by: '',
+    created_at: '2026-07-27T00:01:00Z',
+    decided_at: ''
+  }
+  const generate = vi.fn().mockResolvedValue(proposal)
+  const decide = vi.fn().mockResolvedValue(version2)
+  const getChangeState = vi.fn()
+    .mockResolvedValueOnce({ proposals: [proposal], relations: [] })
+    .mockResolvedValueOnce({
+      proposals: [{
+        ...proposal,
+        approval_status: 'approved',
+        approved_by: '目标负责人',
+        decided_at: '2026-07-27T00:02:00Z'
+      }],
+      relations: []
+    })
+  const executionState = { tasks: [task], runs: [], interventions: [] }
+
+  render(
+    <App
+      initialBootstrap={{
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
+        kernel: { status: 'running', launch_count: 1 },
+        missions: [mission],
+        runtime_profiles: [{
+          id: 'codex-default',
+          display_name: 'Codex 命令行',
+          protocol_family: 'codex',
+          command_name: 'codex',
+          path_override: '',
+          fixed_args: [],
+          enabled: true,
+          available: true,
+          diagnostic: ''
+        }],
+        plan_states: { [mission.id]: { draft: null, current_version: version1 } },
+        execution_states: { [mission.id]: executionState },
+        acceptance_states: {
+          [mission.id]: { requirements: [], gates: [], decisions: [] }
+        },
+        change_states: { [mission.id]: { proposals: [], relations: [] } }
+      }}
+      onAcceptanceStateGet={vi.fn().mockResolvedValue({
+        requirements: [], gates: [], decisions: []
+      })}
+      onChangeProposalDecide={decide}
+      onChangeProposalGenerate={generate}
+      onChangeStateGet={getChangeState}
+      onExecutionStateGet={vi.fn().mockResolvedValue({
+        ...executionState,
+        tasks: [{ ...task, plan_id: version2.id, plan_version: 2, revision: 2 }]
+      })}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
+      onSettingsChange={vi.fn()}
+      onTaskRunStart={vi.fn()}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: /调整交付计划/ }))
+  await user.type(screen.getByLabelText('执行偏差'), '回归测试发现兼容性偏差')
+  await user.click(screen.getByRole('button', { name: '生成变更提案' }))
+  expect(generate).toHaveBeenCalledWith(
+    mission.id, '回归测试发现兼容性偏差', 'codex-default'
+  )
+  expect(await screen.findByText(/旧证据待复验/)).toBeInTheDocument()
+  expect(screen.getByText('待复验')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '确认并发布新版本' }))
+  expect(decide).toHaveBeenCalledWith('change-1', 'approved', '目标负责人')
+  expect(await screen.findByText('已批准')).toBeInTheDocument()
+  expect(screen.getByText('已发布计划版本 2')).toBeInTheDocument()
+})

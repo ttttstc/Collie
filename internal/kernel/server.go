@@ -33,6 +33,7 @@ type Bootstrap struct {
 	PlanStates         map[string]PlanState       `json:"plan_states"`
 	ExecutionStates    map[string]ExecutionState  `json:"execution_states"`
 	AcceptanceStates   map[string]AcceptanceState `json:"acceptance_states"`
+	ChangeStates       map[string]ChangeState     `json:"change_states"`
 }
 
 // Server exposes the Kernel's local HTTP interface.
@@ -137,6 +138,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/missions/{missionID}/evidence", s.addEvidence)
 	mux.HandleFunc("POST /api/missions/{missionID}/github-evidence", s.importGitHubEvidence)
 	mux.HandleFunc("POST /api/gates/{gateID}/decisions", s.decideGate)
+	mux.HandleFunc(
+		"POST /api/missions/{missionID}/change-proposals/generate",
+		s.generateChangeProposal,
+	)
+	mux.HandleFunc("GET /api/missions/{missionID}/change-state", s.getChangeState)
+	mux.HandleFunc(
+		"POST /api/change-proposals/{proposalID}/decisions",
+		s.decideChangeProposal,
+	)
 	return mux
 }
 
@@ -169,6 +179,7 @@ func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 	planStates := make(map[string]PlanState, len(missions))
 	executionStates := make(map[string]ExecutionState, len(missions))
 	acceptanceStates := make(map[string]AcceptanceState, len(missions))
+	changeStates := make(map[string]ChangeState, len(missions))
 	for _, mission := range missions {
 		state, err := s.store.GetPlanState(mission.ID)
 		if err != nil {
@@ -188,6 +199,12 @@ func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		acceptanceStates[mission.ID] = acceptanceState
+		changeState, err := s.store.GetChangeState(mission.ID)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		changeStates[mission.ID] = changeState
 	}
 	writeJSON(writer, http.StatusOK, Bootstrap{
 		Settings: settings,
@@ -201,6 +218,7 @@ func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 		PlanStates:         planStates,
 		ExecutionStates:    executionStates,
 		AcceptanceStates:   acceptanceStates,
+		ChangeStates:       changeStates,
 	})
 }
 
@@ -983,6 +1001,110 @@ func (s *Server) decideGate(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	writeJSON(writer, http.StatusCreated, decision)
+}
+
+func (s *Server) generateChangeProposal(writer http.ResponseWriter, request *http.Request) {
+	if s.advisor == nil {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "advisor is not configured"})
+		return
+	}
+	var input struct {
+		Reason    string `json:"reason"`
+		RuntimeID string `json:"runtime_id"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || input.Reason == "" {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "change reason is required"})
+		return
+	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	if input.RuntimeID == "" {
+		input.RuntimeID = settings.DefaultAdvisorRuntimeID
+	}
+	mission, err := s.store.GetMissionDraft(request.PathValue("missionID"))
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	planState, err := s.store.GetPlanState(mission.ID)
+	if err != nil || planState.CurrentVersion == nil {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": "published plan is required"})
+		return
+	}
+	tasks, err := s.store.ListTasks(mission.ID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	evidence, err := s.store.listEvidence(mission.ID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	raw, err := s.advisor.Generate(request.Context(), AdvisorRequest{
+		Mission: mission, RuntimeID: input.RuntimeID,
+		Prompt: buildChangeAdvisorPrompt(
+			mission, *planState.CurrentVersion, tasks, evidence, input.Reason,
+		),
+	})
+	if err != nil {
+		writeJSON(writer, http.StatusBadGateway, map[string]string{"error": "advisor change proposal failed"})
+		return
+	}
+	document, err := ParseChangeProposal(
+		raw, mission, *planState.CurrentVersion, tasks, evidence,
+	)
+	if err != nil {
+		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	proposal, err := s.store.SaveChangeProposal(
+		mission.ID, input.RuntimeID, input.Reason, document,
+	)
+	if err != nil {
+		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(writer, http.StatusCreated, proposal)
+}
+
+func (s *Server) getChangeState(writer http.ResponseWriter, request *http.Request) {
+	state, err := s.store.GetChangeState(request.PathValue("missionID"))
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, state)
+}
+
+func (s *Server) decideChangeProposal(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		Decision string `json:"decision"`
+		Actor    string `json:"actor"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid change decision"})
+		return
+	}
+	version, err := s.store.DecideChangeProposal(
+		request.PathValue("proposalID"), input.Decision, input.Actor,
+	)
+	if err != nil {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	if input.Decision == "rejected" {
+		writeJSON(writer, http.StatusOK, map[string]string{"status": "rejected"})
+		return
+	}
+	writeJSON(writer, http.StatusCreated, version)
 }
 
 func writeError(writer http.ResponseWriter, err error) {

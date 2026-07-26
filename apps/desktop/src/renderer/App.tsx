@@ -18,6 +18,8 @@ import { useState, type FormEvent } from 'react'
 import type {
   Bootstrap,
   AcceptanceState,
+  ChangeProposal,
+  ChangeState,
   EvidenceInput,
   GateDecisionInput,
   GitHubEvidenceInput,
@@ -43,6 +45,8 @@ import './styles.css'
 export type {
   AcceptanceState,
   Bootstrap,
+  ChangeProposal,
+  ChangeState,
   EvidenceInput,
   GateDecisionInput,
   GitHubEvidenceInput,
@@ -77,6 +81,17 @@ interface AppProps {
     input: GitHubEvidenceInput
   ) => Promise<unknown>
   onGateDecide?: (gateID: string, input: GateDecisionInput) => Promise<unknown>
+  onChangeProposalGenerate?: (
+    missionID: string,
+    reason: string,
+    runtimeID: string
+  ) => Promise<ChangeProposal>
+  onChangeStateGet?: (missionID: string) => Promise<ChangeState>
+  onChangeProposalDecide?: (
+    proposalID: string,
+    decision: 'approved' | 'rejected',
+    actor: string
+  ) => Promise<PlanVersion | { status: 'rejected' }>
   onExecutionWorkpadUpdate?: (
     taskID: string,
     workpad: Pick<
@@ -227,6 +242,32 @@ const messages = {
       pending: '待验证',
       failed: '验证失败',
       invalid: '无效'
+    },
+    changeHeading: '计划变更',
+    deviationReason: '执行偏差',
+    deviationHint: '说明为什么当前计划需要调整',
+    generateChange: '生成变更提案',
+    generatingChange: '参谋正在分析偏差…',
+    changeLevel: '变更级别',
+    requirementImpact: '验收影响',
+    suggestedAction: '建议动作',
+    affectedTasks: '受影响任务',
+    evidenceReassessment: '证据重判',
+    unchanged: '保持不变',
+    cancelTask: '取消',
+    replaceTask: '替代',
+    addTask: '新增',
+    keepValid: '继续有效',
+    reverify: '待复验',
+    invalidate: '失效',
+    approveChange: '确认并发布新版本',
+    rejectChange: '拒绝提案',
+    changeConfirmation: '计划或验收方案只会在你确认后生效。',
+    changeFailed: '计划变更操作失败，请检查参谋输出或当前版本。',
+    changeStatuses: {
+      proposed: '待确认',
+      approved: '已批准',
+      rejected: '已拒绝'
     },
     interventionKinds: {
       input_required: '执行需要输入',
@@ -395,6 +436,32 @@ const messages = {
       failed: 'Failed',
       invalid: 'Invalid'
     },
+    changeHeading: 'Plan changes',
+    deviationReason: 'Execution deviation',
+    deviationHint: 'Explain why the current plan needs adjustment',
+    generateChange: 'Generate change proposal',
+    generatingChange: 'Advisor is analysing the deviation…',
+    changeLevel: 'Change level',
+    requirementImpact: 'Acceptance impact',
+    suggestedAction: 'Suggested action',
+    affectedTasks: 'Affected tasks',
+    evidenceReassessment: 'Evidence reassessment',
+    unchanged: 'Unchanged',
+    cancelTask: 'Cancel',
+    replaceTask: 'Replace',
+    addTask: 'Add',
+    keepValid: 'Remain valid',
+    reverify: 'Reverify',
+    invalidate: 'Invalid',
+    approveChange: 'Confirm and publish new version',
+    rejectChange: 'Reject proposal',
+    changeConfirmation: 'Plan or acceptance changes apply only after your confirmation.',
+    changeFailed: 'Plan change failed. Check Advisor output or the current version.',
+    changeStatuses: {
+      proposed: 'Pending confirmation',
+      approved: 'Approved',
+      rejected: 'Rejected'
+    },
     interventionKinds: {
       input_required: 'Input required',
       run_blocked: 'Execution blocked',
@@ -440,6 +507,9 @@ export function App({
   onEvidenceAdd,
   onGitHubEvidenceImport,
   onGateDecide,
+  onChangeProposalGenerate,
+  onChangeStateGet,
+  onChangeProposalDecide,
   onExecutionStateGet,
   onExecutionWorkpadUpdate,
   onExecutionResourcesGet,
@@ -460,6 +530,9 @@ export function App({
   )
   const [acceptanceStates, setAcceptanceStates] = useState(
     initialBootstrap.acceptance_states ?? {}
+  )
+  const [changeStates, setChangeStates] = useState(
+    initialBootstrap.change_states ?? {}
   )
   const [executionResources, setExecutionResources] = useState(
     initialBootstrap.execution_resources ?? []
@@ -708,6 +781,55 @@ export function App({
     await refreshAcceptance(missionID)
   }
 
+  const generateChangeProposal = async (
+    missionID: string,
+    reason: string,
+    runtimeID: string
+  ): Promise<void> => {
+    if (!onChangeProposalGenerate) {
+      throw new Error('Change proposal bridge unavailable')
+    }
+    await onChangeProposalGenerate(missionID, reason, runtimeID)
+    if (onChangeStateGet) {
+      const state = await onChangeStateGet(missionID)
+      setChangeStates((current) => ({ ...current, [missionID]: state }))
+    }
+  }
+
+  const decideChangeProposal = async (
+    missionID: string,
+    proposalID: string,
+    decision: 'approved' | 'rejected'
+  ): Promise<void> => {
+    if (!onChangeProposalDecide) {
+      throw new Error('Change proposal bridge unavailable')
+    }
+    const result = await onChangeProposalDecide(
+      proposalID, decision, '目标负责人'
+    )
+    if ('version' in result) {
+      setPlanStates((current) => ({
+        ...current,
+        [missionID]: {
+          draft: current[missionID]?.draft ?? null,
+          current_version: result
+        }
+      }))
+    }
+    const [executionState, acceptanceState, changeState] = await Promise.all([
+      onExecutionStateGet(missionID),
+      onAcceptanceStateGet?.(missionID),
+      onChangeStateGet?.(missionID)
+    ])
+    setExecutionStates((current) => ({ ...current, [missionID]: executionState }))
+    if (acceptanceState) {
+      setAcceptanceStates((current) => ({ ...current, [missionID]: acceptanceState }))
+    }
+    if (changeState) {
+      setChangeStates((current) => ({ ...current, [missionID]: changeState }))
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -946,6 +1068,14 @@ export function App({
             onEvidenceAdd={addEvidence}
             onGitHubEvidenceImport={importGitHubEvidence}
             onGateDecide={decideGate}
+            changeState={
+              changeStates[selectedMission.id] ?? {
+                proposals: [],
+                relations: []
+              }
+            }
+            onChangeProposalGenerate={generateChangeProposal}
+            onChangeProposalDecide={decideChangeProposal}
             onStartTaskRun={startTaskRun}
             onWorkpadUpdate={updateWorkpad}
             onRunCancel={cancelRun}
@@ -1255,6 +1385,7 @@ function MissionForm({
 
 function MissionOverview({
   acceptanceState,
+  changeState,
   copy,
   defaultAdvisorRuntimeID,
   executionResources,
@@ -1267,6 +1398,8 @@ function MissionOverview({
   onEvidenceAdd,
   onGitHubEvidenceImport,
   onGateDecide,
+  onChangeProposalGenerate,
+  onChangeProposalDecide,
   onStartTaskRun,
   onRunCancel,
   onRunSupplement,
@@ -1276,6 +1409,7 @@ function MissionOverview({
   runtimeProfiles
 }: {
   acceptanceState: AcceptanceState
+  changeState: ChangeState
   copy: Copy
   defaultAdvisorRuntimeID: string
   executionResources: ExecutionResource[]
@@ -1294,6 +1428,16 @@ function MissionOverview({
     missionID: string,
     gateID: string,
     input: GateDecisionInput
+  ) => Promise<void>
+  onChangeProposalGenerate: (
+    missionID: string,
+    reason: string,
+    runtimeID: string
+  ) => Promise<void>
+  onChangeProposalDecide: (
+    missionID: string,
+    proposalID: string,
+    decision: 'approved' | 'rejected'
   ) => Promise<void>
   onStartTaskRun: (
     missionID: string,
@@ -1372,6 +1516,15 @@ function MissionOverview({
       />
       {planState.current_version && (
         <>
+          <ChangeProposalPanel
+            changeState={changeState}
+            copy={copy}
+            defaultRuntimeID={defaultAdvisorRuntimeID}
+            missionID={mission.id}
+            onDecide={onChangeProposalDecide}
+            onGenerate={onChangeProposalGenerate}
+            runtimeProfiles={runtimeProfiles}
+          />
           <MissionProgressPanel
             acceptanceState={acceptanceState}
             copy={copy}
@@ -1405,6 +1558,208 @@ function MissionOverview({
 }
 
 type ProgressFocus = 'all' | 'attention' | 'gates'
+
+function ChangeProposalPanel({
+  changeState,
+  copy,
+  defaultRuntimeID,
+  missionID,
+  onDecide,
+  onGenerate,
+  runtimeProfiles
+}: {
+  changeState: ChangeState
+  copy: Copy
+  defaultRuntimeID: string
+  missionID: string
+  onDecide: (
+    missionID: string,
+    proposalID: string,
+    decision: 'approved' | 'rejected'
+  ) => Promise<void>
+  onGenerate: (
+    missionID: string,
+    reason: string,
+    runtimeID: string
+  ) => Promise<void>
+  runtimeProfiles: RuntimeProfile[]
+}): React.JSX.Element {
+  const advisors = runtimeProfiles.filter(
+    (profile) =>
+      profile.protocol_family !== 'multica' && profile.enabled && profile.available
+  )
+  const [reason, setReason] = useState('')
+  const [runtimeID, setRuntimeID] = useState(
+    advisors.some((item) => item.id === defaultRuntimeID)
+      ? defaultRuntimeID
+      : advisors[0]?.id ?? defaultRuntimeID
+  )
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const actionLabels = {
+    unchanged: copy.unchanged,
+    cancel: copy.cancelTask,
+    replace: copy.replaceTask,
+    add: copy.addTask
+  }
+  const evidenceLabels = {
+    valid: copy.keepValid,
+    reverify: copy.reverify,
+    invalid: copy.invalidate
+  }
+
+  const generate = async (event: FormEvent): Promise<void> => {
+    event.preventDefault()
+    setBusy('generate')
+    setError('')
+    try {
+      await onGenerate(missionID, reason.trim(), runtimeID)
+      setReason('')
+    } catch {
+      setError(copy.changeFailed)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const decide = async (
+    proposalID: string,
+    decision: 'approved' | 'rejected'
+  ): Promise<void> => {
+    setBusy(proposalID)
+    setError('')
+    try {
+      await onDecide(missionID, proposalID, decision)
+    } catch {
+      setError(copy.changeFailed)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <section className="panel change-panel">
+      <div className="panel-title">
+        <div>
+          <h2>{copy.changeHeading}</h2>
+          <span>{copy.changeConfirmation}</span>
+        </div>
+      </div>
+      <form className="change-launch" onSubmit={(event) => void generate(event)}>
+        <label>
+          <span>{copy.deviationReason}</span>
+          <input
+            aria-label={copy.deviationReason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={copy.deviationHint}
+            required
+            value={reason}
+          />
+        </label>
+        <select
+          aria-label={copy.advisorRuntime}
+          onChange={(event) => setRuntimeID(event.target.value)}
+          value={runtimeID}
+        >
+          {advisors.map((runtime) => (
+            <option key={runtime.id} value={runtime.id}>{runtime.display_name}</option>
+          ))}
+        </select>
+        <button
+          className="secondary-button"
+          disabled={!reason.trim() || busy !== ''}
+          type="submit"
+        >
+          {busy === 'generate' ? copy.generatingChange : copy.generateChange}
+        </button>
+      </form>
+
+      <div className="change-proposal-list">
+        {[...changeState.proposals].reverse().map((proposal) => (
+          <article className="change-proposal-card" key={proposal.id}>
+            <header>
+              <div>
+                <strong>{proposal.document.summary}</strong>
+                <small>{proposal.reason}</small>
+              </div>
+              <span className={`change-status status-${proposal.approval_status}`}>
+                {copy.changeStatuses[proposal.approval_status]}
+              </span>
+            </header>
+            <dl className="change-impact-grid">
+              <div>
+                <dt>{copy.changeLevel}</dt>
+                <dd>{changeLevelText(copy, proposal.document.level)}</dd>
+              </div>
+              <div>
+                <dt>{copy.requirementImpact}</dt>
+                <dd>{proposal.document.requirement_impact}</dd>
+              </div>
+              <div>
+                <dt>{copy.suggestedAction}</dt>
+                <dd>{proposal.document.suggested_action}</dd>
+              </div>
+            </dl>
+            <div className="change-details-grid">
+              <div>
+                <h3>{copy.affectedTasks}</h3>
+                {proposal.document.task_changes.map((change, index) => (
+                  <div className="change-line" key={`${change.action}-${index}`}>
+                    <span>{actionLabels[change.action]}</span>
+                    <strong>{change.proposed_task_id || change.existing_task_id}</strong>
+                    <small>{change.reason}{change.rework ? ` · ${change.rework}` : ''}</small>
+                  </div>
+                ))}
+              </div>
+              <div>
+                <h3>{copy.evidenceReassessment}</h3>
+                {proposal.document.evidence_changes.map((change) => (
+                  <div className="change-line" key={change.evidence_id}>
+                    <span>{evidenceLabels[change.status]}</span>
+                    <strong>{change.evidence_id}</strong>
+                    <small>{change.reason}</small>
+                  </div>
+                ))}
+              </div>
+            </div>
+            {proposal.approval_status === 'proposed' && (
+              <div className="change-actions">
+                <button
+                  className="secondary-button"
+                  disabled={busy !== ''}
+                  onClick={() => void decide(proposal.id, 'rejected')}
+                  type="button"
+                >
+                  {copy.rejectChange}
+                </button>
+                <button
+                  className="primary-button"
+                  disabled={busy !== ''}
+                  onClick={() => void decide(proposal.id, 'approved')}
+                  type="button"
+                >
+                  {copy.approveChange}
+                </button>
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </section>
+  )
+}
+
+function changeLevelText(copy: Copy, level: string): string {
+  if (copy === messages['zh-CN']) {
+    if (level === 'local') return '局部'
+    if (level === 'major') return '重大'
+    return '完整重规划'
+  }
+  if (level === 'local') return 'Local'
+  if (level === 'major') return 'Major'
+  return 'Full replan'
+}
 
 function MissionProgressPanel({
   acceptanceState,
@@ -1671,7 +2026,13 @@ function AcceptancePanel({
               {item.evidence.map((evidence) => (
                 <li key={evidence.id}>
                   <a href={evidence.external_uri}>{evidence.summary}</a>
-                  <span>{copy.evidenceStatuses[evidence.validation_status]}</span>
+                  <span>
+                    {evidence.reassessment_status === 'reverify'
+                      ? copy.reverify
+                      : evidence.reassessment_status === 'invalid'
+                        ? copy.invalidate
+                        : copy.evidenceStatuses[evidence.validation_status]}
+                  </span>
                 </li>
               ))}
             </ul>

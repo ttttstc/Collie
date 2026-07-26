@@ -7,6 +7,8 @@ import {
   type EvidenceInput,
   type GateDecisionInput,
   type GitHubEvidenceInput,
+  type ChangeProposal,
+  type ChangeState,
   type ExecutionWorkpad,
   type RunRecoveryInput,
   type TaskRunInput,
@@ -30,7 +32,8 @@ const fallback: Bootstrap = {
   execution_resources: [],
   plan_states: {},
   execution_states: {},
-  acceptance_states: {}
+  acceptance_states: {},
+  change_states: {}
 }
 
 async function start(): Promise<void> {
@@ -134,6 +137,26 @@ async function start(): Promise<void> {
     if (!window.collie) throw new Error('Kernel bridge unavailable')
     return window.collie.decideGate(gateID, input)
   }
+  const generateChangeProposal = async (
+    missionID: string,
+    reason: string,
+    runtimeID: string
+  ): Promise<ChangeProposal> => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    return window.collie.generateChangeProposal(missionID, reason, runtimeID)
+  }
+  const getChangeState = async (missionID: string): Promise<ChangeState> => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    return window.collie.getChangeState(missionID)
+  }
+  const decideChangeProposal = async (
+    proposalID: string,
+    decision: 'approved' | 'rejected',
+    actor: string
+  ) => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    return window.collie.decideChangeProposal(proposalID, decision, actor)
+  }
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
@@ -145,6 +168,9 @@ async function start(): Promise<void> {
         onEvidenceAdd={addEvidence}
         onGitHubEvidenceImport={importGitHubEvidence}
         onGateDecide={decideGate}
+        onChangeProposalGenerate={generateChangeProposal}
+        onChangeStateGet={getChangeState}
+        onChangeProposalDecide={decideChangeProposal}
         onPlanConfirm={confirmPlan}
         onPlanGenerate={generatePlan}
         onPlanUpdate={updatePlan}

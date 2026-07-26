@@ -204,7 +204,7 @@ func (s *Store) GetTask(id string) (TaskRecord, error) {
 	var task TaskRecord
 	var dependenciesJSON string
 	err := s.db.QueryRow(
-		`SELECT id, mission_id, plan_id, plan_version, stage_id, title, objective,
+		`SELECT id, mission_id, plan_id, plan_version, logical_id, stage_id, title, objective,
 		        role, depends_on_json, status, revision
 		 FROM tasks WHERE id = ?`,
 		id,
@@ -213,6 +213,7 @@ func (s *Store) GetTask(id string) (TaskRecord, error) {
 		&task.MissionID,
 		&task.PlanID,
 		&task.PlanVersion,
+		&task.LogicalID,
 		&task.StageID,
 		&task.Title,
 		&task.Objective,

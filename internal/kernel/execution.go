@@ -14,6 +14,7 @@ type TaskRecord struct {
 	MissionID   string   `json:"mission_id"`
 	PlanID      string   `json:"plan_id"`
 	PlanVersion int      `json:"plan_version"`
+	LogicalID   string   `json:"logical_id"`
 	StageID     string   `json:"stage_id"`
 	Title       string   `json:"title"`
 	Objective   string   `json:"objective"`
@@ -148,10 +149,10 @@ var roleInstructions = map[string]string{
 // ListTasks returns the current Task projection for one Mission.
 func (s *Store) ListTasks(missionID string) ([]TaskRecord, error) {
 	rows, err := s.db.Query(
-		`SELECT id, mission_id, plan_id, plan_version, stage_id, title, objective,
+		`SELECT id, mission_id, plan_id, plan_version, logical_id, stage_id, title, objective,
 		        role, depends_on_json, status, revision
 		 FROM tasks
-		 WHERE mission_id = ?
+		 WHERE mission_id = ? AND current = 1
 		 ORDER BY stage_position, task_position`,
 		missionID,
 	)
@@ -168,6 +169,7 @@ func (s *Store) ListTasks(missionID string) ([]TaskRecord, error) {
 			&task.MissionID,
 			&task.PlanID,
 			&task.PlanVersion,
+			&task.LogicalID,
 			&task.StageID,
 			&task.Title,
 			&task.Objective,
@@ -206,13 +208,14 @@ func materializeTasks(transaction *sql.Tx, version PlanVersion) error {
 			}
 			if _, err := transaction.Exec(
 				`INSERT INTO tasks
-				 (id, mission_id, plan_id, plan_version, stage_id, stage_position,
+				 (id, mission_id, plan_id, plan_version, logical_id, stage_id, stage_position,
 				  task_position, title, objective, role, depends_on_json, status, revision)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 				materializedTaskID(version.ID, plannedTask.ID),
 				version.MissionID,
 				version.ID,
 				version.Version,
+				plannedTask.ID,
 				stage.ID,
 				stagePosition,
 				taskPosition,

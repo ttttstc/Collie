@@ -50,5 +50,16 @@ contextBridge.exposeInMainWorld('collie', {
   importGitHubEvidence: (missionID: string, input: GitHubEvidenceInput) =>
     ipcRenderer.invoke('kernel:import-github-evidence', missionID, input),
   decideGate: (gateID: string, input: GateDecisionInput) =>
-    ipcRenderer.invoke('kernel:decide-gate', gateID, input)
+    ipcRenderer.invoke('kernel:decide-gate', gateID, input),
+  generateChangeProposal: (missionID: string, reason: string, runtimeID: string) =>
+    ipcRenderer.invoke('kernel:generate-change-proposal', missionID, reason, runtimeID),
+  getChangeState: (missionID: string) =>
+    ipcRenderer.invoke('kernel:get-change-state', missionID),
+  decideChangeProposal: (
+    proposalID: string,
+    decision: 'approved' | 'rejected',
+    actor: string
+  ) => ipcRenderer.invoke(
+    'kernel:decide-change-proposal', proposalID, decision, actor
+  )
 })

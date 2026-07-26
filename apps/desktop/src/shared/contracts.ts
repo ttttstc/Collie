@@ -22,6 +22,7 @@ export interface Bootstrap {
   plan_states: Record<string, PlanState>
   execution_states: Record<string, ExecutionState>
   acceptance_states?: Record<string, AcceptanceState>
+  change_states?: Record<string, ChangeState>
 }
 
 export interface CompletionRequirement {
@@ -136,6 +137,7 @@ export interface TaskRecord {
   mission_id: string
   plan_id: string
   plan_version: number
+  logical_id?: string
   stage_id: string
   title: string
   objective: string
@@ -260,6 +262,7 @@ export interface EvidenceReference {
   external_ref: string
   summary: string
   validation_status: 'verified' | 'pending' | 'failed' | 'invalid'
+  reassessment_status?: 'valid' | 'reverify' | 'invalid'
   snapshot: unknown
   collected_at: string
 }
@@ -325,6 +328,58 @@ export interface GateDecisionInput {
   note: string
   actor: string
   mock: boolean
+}
+
+export interface TaskChange {
+  existing_task_id: string
+  proposed_task_id: string
+  action: 'unchanged' | 'cancel' | 'replace' | 'add'
+  reason: string
+  rework: string
+}
+
+export interface EvidenceChange {
+  evidence_id: string
+  status: 'valid' | 'reverify' | 'invalid'
+  reason: string
+}
+
+export interface ChangeProposalDocument {
+  summary: string
+  level: 'local' | 'major' | 'full'
+  proposed_plan: PlanProposal
+  task_changes: TaskChange[]
+  evidence_changes: EvidenceChange[]
+  requirement_impact: string
+  suggested_action: string
+}
+
+export interface ChangeProposal {
+  id: string
+  mission_id: string
+  base_plan_id: string
+  base_plan_version: number
+  advisor_runtime_id: string
+  reason: string
+  document: ChangeProposalDocument
+  approval_status: 'proposed' | 'approved' | 'rejected'
+  approved_by: string
+  created_at: string
+  decided_at: string
+}
+
+export interface TaskChangeRelation {
+  id: string
+  change_proposal_id: string
+  old_task_id: string
+  new_task_id: string
+  relation_type: 'cancel' | 'replace'
+  reason: string
+}
+
+export interface ChangeState {
+  proposals: ChangeProposal[]
+  relations: TaskChangeRelation[]
 }
 
 export interface MissionDraftInput {

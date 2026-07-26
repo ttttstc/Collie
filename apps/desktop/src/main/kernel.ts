@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process'
 import type {
   Bootstrap,
   AcceptanceState,
+  ChangeProposal,
+  ChangeState,
   EvidenceInput,
   EvidenceReference,
   GateDecision,
@@ -157,6 +159,42 @@ export class KernelClient {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input)
+      }
+    )
+  }
+
+  async generateChangeProposal(
+    missionID: string,
+    reason: string,
+    runtimeID: string
+  ): Promise<ChangeProposal> {
+    return this.request<ChangeProposal>(
+      `/api/missions/${encodeURIComponent(missionID)}/change-proposals/generate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason, runtime_id: runtimeID })
+      }
+    )
+  }
+
+  async getChangeState(missionID: string): Promise<ChangeState> {
+    return this.request<ChangeState>(
+      `/api/missions/${encodeURIComponent(missionID)}/change-state`
+    )
+  }
+
+  async decideChangeProposal(
+    proposalID: string,
+    decision: 'approved' | 'rejected',
+    actor: string
+  ): Promise<PlanVersion | { status: 'rejected' }> {
+    return this.request<PlanVersion | { status: 'rejected' }>(
+      `/api/change-proposals/${encodeURIComponent(proposalID)}/decisions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, actor })
       }
     )
   }

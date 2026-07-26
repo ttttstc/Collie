@@ -9,18 +9,19 @@ import (
 )
 
 type EvidenceReference struct {
-	ID               string          `json:"id"`
-	MissionID        string          `json:"mission_id"`
-	TaskID           string          `json:"task_id"`
-	RunID            string          `json:"run_id"`
-	RequirementID    string          `json:"requirement_id"`
-	SourceType       string          `json:"source_type"`
-	ExternalURI      string          `json:"external_uri"`
-	ExternalRef      string          `json:"external_ref"`
-	Summary          string          `json:"summary"`
-	ValidationStatus string          `json:"validation_status"`
-	Snapshot         json.RawMessage `json:"snapshot"`
-	CollectedAt      string          `json:"collected_at"`
+	ID                 string          `json:"id"`
+	MissionID          string          `json:"mission_id"`
+	TaskID             string          `json:"task_id"`
+	RunID              string          `json:"run_id"`
+	RequirementID      string          `json:"requirement_id"`
+	SourceType         string          `json:"source_type"`
+	ExternalURI        string          `json:"external_uri"`
+	ExternalRef        string          `json:"external_ref"`
+	Summary            string          `json:"summary"`
+	ValidationStatus   string          `json:"validation_status"`
+	ReassessmentStatus string          `json:"reassessment_status"`
+	Snapshot           json.RawMessage `json:"snapshot"`
+	CollectedAt        string          `json:"collected_at"`
 }
 
 type EvidenceInput struct {
@@ -134,17 +135,18 @@ func (s *Store) AddEvidence(input EvidenceInput) (EvidenceReference, error) {
 		RequirementID: input.RequirementID, SourceType: input.SourceType,
 		ExternalURI: input.ExternalURI, ExternalRef: input.ExternalRef,
 		Summary: input.Summary, ValidationStatus: input.ValidationStatus,
-		Snapshot: input.Snapshot, CollectedAt: now,
+		ReassessmentStatus: "valid", Snapshot: input.Snapshot, CollectedAt: now,
 	}
 	if _, err := s.db.Exec(
 		`INSERT INTO evidence_references
 		 (id, mission_id, task_id, run_id, requirement_id, source_type,
-		  external_uri, external_ref, summary, validation_status, snapshot_json, collected_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		  external_uri, external_ref, summary, validation_status,
+		  reassessment_status, snapshot_json, collected_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		evidence.ID, evidence.MissionID, evidence.TaskID, evidence.RunID,
 		evidence.RequirementID, evidence.SourceType, evidence.ExternalURI,
 		evidence.ExternalRef, evidence.Summary, evidence.ValidationStatus,
-		string(evidence.Snapshot), evidence.CollectedAt,
+		evidence.ReassessmentStatus, string(evidence.Snapshot), evidence.CollectedAt,
 	); err != nil {
 		return EvidenceReference{}, fmt.Errorf("add evidence: %w", err)
 	}
@@ -184,7 +186,8 @@ func (s *Store) GetAcceptanceState(missionID string) (AcceptanceState, error) {
 		for _, evidence := range allEvidence {
 			if evidence.RequirementID == requirement.ID {
 				item.Evidence = append(item.Evidence, evidence)
-				if evidence.ValidationStatus == "verified" {
+				if evidence.ValidationStatus == "verified" &&
+					evidence.ReassessmentStatus == "valid" {
 					item.Satisfied = true
 					item.Gap = ""
 				}
@@ -203,7 +206,8 @@ func (s *Store) GetAcceptanceState(missionID string) (AcceptanceState, error) {
 func (s *Store) listEvidence(missionID string) ([]EvidenceReference, error) {
 	rows, err := s.db.Query(
 		`SELECT id, mission_id, task_id, run_id, requirement_id, source_type,
-		        external_uri, external_ref, summary, validation_status, snapshot_json, collected_at
+		        external_uri, external_ref, summary, validation_status,
+		        reassessment_status, snapshot_json, collected_at
 		 FROM evidence_references WHERE mission_id = ? ORDER BY collected_at`, missionID)
 	if err != nil {
 		return nil, fmt.Errorf("list evidence: %w", err)
@@ -215,7 +219,8 @@ func (s *Store) listEvidence(missionID string) ([]EvidenceReference, error) {
 		var snapshot string
 		if err := rows.Scan(&item.ID, &item.MissionID, &item.TaskID, &item.RunID,
 			&item.RequirementID, &item.SourceType, &item.ExternalURI, &item.ExternalRef,
-			&item.Summary, &item.ValidationStatus, &snapshot, &item.CollectedAt); err != nil {
+			&item.Summary, &item.ValidationStatus, &item.ReassessmentStatus,
+			&snapshot, &item.CollectedAt); err != nil {
 			return nil, err
 		}
 		item.Snapshot = json.RawMessage(snapshot)
@@ -226,9 +231,12 @@ func (s *Store) listEvidence(missionID string) ([]EvidenceReference, error) {
 
 func (s *Store) listGates(missionID string) ([]MilestoneGateRecord, error) {
 	rows, err := s.db.Query(
-		`SELECT id, mission_id, plan_id, plan_version, title, after_stage_id,
-		        approver, final, status, updated_at
-		 FROM milestone_gates WHERE mission_id = ? ORDER BY final, created_at`, missionID)
+		`SELECT g.id, g.mission_id, g.plan_id, g.plan_version, g.title,
+		        g.after_stage_id, g.approver, g.final, g.status, g.updated_at
+		 FROM milestone_gates g
+		 JOIN plan_versions p ON p.id = g.plan_id
+		 WHERE g.mission_id = ? AND p.status = 'published'
+		 ORDER BY g.final, g.created_at`, missionID)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +305,9 @@ func (s *Store) RefreshMilestoneGates(missionID string) error {
 			}
 			hasVerifiedEvidence := false
 			for _, evidence := range allEvidence {
-				if evidence.TaskID == task.ID && evidence.ValidationStatus == "verified" {
+				if evidence.TaskID == task.ID &&
+					evidence.ValidationStatus == "verified" &&
+					evidence.ReassessmentStatus == "valid" {
 					hasVerifiedEvidence = true
 					break
 				}

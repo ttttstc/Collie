@@ -141,6 +141,23 @@ app.whenReady().then(async () => {
     (_event, gateID: string, input: GateDecisionInput) =>
       client.decideGate(gateID, input)
   )
+  ipcMain.handle(
+    'kernel:generate-change-proposal',
+    (_event, missionID: string, reason: string, runtimeID: string) =>
+      client.generateChangeProposal(missionID, reason, runtimeID)
+  )
+  ipcMain.handle('kernel:get-change-state', (_event, missionID: string) =>
+    client.getChangeState(missionID)
+  )
+  ipcMain.handle(
+    'kernel:decide-change-proposal',
+    (
+      _event,
+      proposalID: string,
+      decision: 'approved' | 'rejected',
+      actor: string
+    ) => client.decideChangeProposal(proposalID, decision, actor)
+  )
 
   createWindow()
   app.on('activate', () => {
