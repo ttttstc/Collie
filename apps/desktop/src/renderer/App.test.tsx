@@ -10,13 +10,16 @@ test('用户查看中文控制台并切换到英文', async () => {
   const bootstrap: Bootstrap = {
     settings: {
       language: 'zh-CN',
-      stop_kernel_on_exit: false
+      stop_kernel_on_exit: false,
+      default_advisor_runtime_id: 'codex-default'
     },
     kernel: {
       status: 'running',
       launch_count: 2
     },
-    missions: []
+    missions: [],
+    runtime_profiles: [],
+    plan_states: {}
   }
 
   render(
@@ -24,6 +27,9 @@ test('用户查看中文控制台并切换到英文', async () => {
       initialBootstrap={bootstrap}
       onMissionCreate={vi.fn()}
       onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
       onSettingsChange={updateSettings}
     />
   )
@@ -48,14 +54,16 @@ test('用户查看中文控制台并切换到英文', async () => {
   expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toHaveTextContent('Needs attention')
   expect(updateSettings).toHaveBeenCalledWith({
     language: 'en',
-    stop_kernel_on_exit: false
+    stop_kernel_on_exit: false,
+    default_advisor_runtime_id: 'codex-default'
   })
 
   await user.click(screen.getByRole('checkbox', { name: 'Stop Kernel when desktop exits' }))
 
   expect(updateSettings).toHaveBeenLastCalledWith({
     language: 'en',
-    stop_kernel_on_exit: true
+    stop_kernel_on_exit: true,
+    default_advisor_runtime_id: 'codex-default'
   })
 })
 
@@ -80,12 +88,21 @@ test('用户创建 Mission 草稿并在概览查看完整内容', async () => {
   render(
     <App
       initialBootstrap={{
-        settings: { language: 'zh-CN', stop_kernel_on_exit: false },
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
         kernel: { status: 'running', launch_count: 1 },
-        missions: []
+        missions: [],
+        runtime_profiles: [],
+        plan_states: {}
       }}
       onMissionCreate={createMission}
       onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
       onSettingsChange={vi.fn()}
     />
   )
@@ -138,12 +155,21 @@ test('用户从目标列表编辑 Mission 草稿', async () => {
   render(
     <App
       initialBootstrap={{
-        settings: { language: 'zh-CN', stop_kernel_on_exit: false },
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
         kernel: { status: 'running', launch_count: 2 },
-        missions: [original]
+        missions: [original],
+        runtime_profiles: [],
+        plan_states: {}
       }}
       onMissionCreate={vi.fn()}
       onMissionUpdate={updateMission}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
       onSettingsChange={vi.fn()}
     />
   )
@@ -166,4 +192,199 @@ test('用户从目标列表编辑 Mission 草稿', async () => {
   expect(
     screen.getByRole('heading', { name: '更新后的目标' })
   ).toBeInTheDocument()
+})
+
+test('用户选择参谋 Runtime 生成并审阅初始计划', async () => {
+  const user = userEvent.setup()
+  const mission = {
+    id: 'mission_plan',
+    title: '交付 Collie MVP',
+    objective: '跑通完整项目链路',
+    scope: '本地桌面端',
+    constraints: ['不得绕过验收'],
+    completion_requirements: [
+      { id: 'requirement_final', description: '最终验收通过' }
+    ],
+    status: 'draft' as const,
+    created_at: '2026-07-27T00:00:00Z',
+    updated_at: '2026-07-27T00:00:00Z'
+  }
+  const draft = {
+    id: 'plan_draft_1',
+    mission_id: mission.id,
+    advisor_runtime_id: 'claude-default',
+    status: 'proposed' as const,
+    proposal: {
+      summary: '先实现，再验证',
+      stages: [{
+        id: 'stage-1',
+        title: '实现阶段',
+        objective: '完成桌面能力',
+        tasks: [{
+          id: 'task-1',
+          title: '实现目标工作流',
+          objective: '完成创建与恢复',
+          role: 'implementation' as const,
+          depends_on: []
+        }]
+      }],
+      acceptance_plan: {
+        checks: [{
+          requirement_id: 'requirement_final',
+          verification_method: '运行端到端测试',
+          required_evidence: '测试报告'
+        }],
+        gates: [{
+          id: 'gate-final',
+          title: '最终验收',
+          after_stage_id: 'stage-1',
+          approver: '目标负责人',
+          final: true
+        }]
+      }
+    },
+    created_at: '2026-07-27T00:10:00Z',
+    updated_at: '2026-07-27T00:10:00Z'
+  }
+  const generatePlan = vi.fn().mockResolvedValue(draft)
+  const updatePlan = vi.fn().mockResolvedValue(draft)
+  const confirmPlan = vi.fn().mockResolvedValue({
+    id: 'plan_1',
+    mission_id: mission.id,
+    version: 1,
+    advisor_runtime_id: 'claude-default',
+    status: 'published',
+    proposal: draft.proposal,
+    published_at: '2026-07-27T00:20:00Z'
+  })
+
+  render(
+    <App
+      initialBootstrap={{
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
+        kernel: { status: 'running', launch_count: 1 },
+        missions: [mission],
+        runtime_profiles: [
+          {
+            id: 'claude-default',
+            display_name: 'Claude Code',
+            protocol_family: 'claude',
+            command_name: 'claude',
+            path_override: '',
+            fixed_args: [],
+            enabled: true,
+            available: true,
+            diagnostic: ''
+          },
+          {
+            id: 'codex-default',
+            display_name: 'Codex CLI',
+            protocol_family: 'codex',
+            command_name: 'codex',
+            path_override: '',
+            fixed_args: [],
+            enabled: true,
+            available: true,
+            diagnostic: ''
+          }
+        ],
+        plan_states: {
+          [mission.id]: { draft: null, current_version: null }
+        }
+      }}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={confirmPlan}
+      onPlanGenerate={generatePlan}
+      onPlanUpdate={updatePlan}
+      onSettingsChange={vi.fn()}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: /交付 Collie MVP/ }))
+  await user.selectOptions(screen.getByLabelText('参谋运行时'), 'claude-default')
+  await user.click(screen.getByRole('button', { name: '生成初始计划' }))
+
+  expect(generatePlan).toHaveBeenCalledWith(mission.id, 'claude-default')
+  expect(screen.getByText('先实现，再验证')).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: '阶段名称' })).toHaveValue('实现阶段')
+  expect(screen.getByRole('textbox', { name: '任务名称' })).toHaveValue('实现目标工作流')
+  expect(screen.getByRole('textbox', { name: '验证方法' })).toHaveValue('运行端到端测试')
+  expect(screen.getByRole('textbox', { name: '最终验收点' })).toHaveValue('最终验收')
+  expect(
+    screen.getByRole('button', { name: '确认并发布版本 1' })
+  ).toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: '确认并发布版本 1' }))
+
+  expect(updatePlan).toHaveBeenCalledWith(mission.id, draft.proposal)
+  expect(confirmPlan).toHaveBeenCalledWith(mission.id)
+  expect(screen.getByText('已发布计划版本 1')).toBeInTheDocument()
+})
+
+test('用户配置默认参谋 Runtime', async () => {
+  const user = userEvent.setup()
+  const updateSettings = vi.fn()
+  const profiles = [
+    {
+      id: 'claude-default',
+      display_name: 'Claude Code',
+      protocol_family: 'claude' as const,
+      command_name: 'claude',
+      path_override: '',
+      fixed_args: [],
+      enabled: true,
+      available: true,
+      diagnostic: ''
+    },
+    {
+      id: 'codex-default',
+      display_name: 'Codex CLI',
+      protocol_family: 'codex' as const,
+      command_name: 'codex',
+      path_override: '',
+      fixed_args: [],
+      enabled: true,
+      available: true,
+      diagnostic: ''
+    }
+  ]
+
+  render(
+    <App
+      initialBootstrap={{
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
+        kernel: { status: 'running', launch_count: 1 },
+        missions: [],
+        runtime_profiles: profiles,
+        plan_states: {}
+      }}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
+      onSettingsChange={updateSettings}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: '设置与集成' }))
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: '默认参谋运行时' }),
+    'claude-default'
+  )
+
+  expect(updateSettings).toHaveBeenCalledWith({
+    language: 'zh-CN',
+    stop_kernel_on_exit: false,
+    default_advisor_runtime_id: 'claude-default'
+  })
 })

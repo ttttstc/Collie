@@ -2,7 +2,11 @@ import { app, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'node:path'
 
 import { KernelClient, KernelSupervisor } from './kernel'
-import type { MissionDraftInput, SettingsSnapshot } from '../shared/contracts'
+import type {
+  MissionDraftInput,
+  PlanProposal,
+  SettingsSnapshot
+} from '../shared/contracts'
 
 const kernelURL = process.env.COLLIE_KERNEL_URL ?? 'http://127.0.0.1:17400'
 const client = new KernelClient(kernelURL)
@@ -66,6 +70,19 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     'kernel:update-mission',
     (_event, id: string, input: MissionDraftInput) => client.updateMission(id, input)
+  )
+  ipcMain.handle(
+    'kernel:generate-plan',
+    (_event, missionID: string, runtimeID: string) =>
+      client.generatePlan(missionID, runtimeID)
+  )
+  ipcMain.handle(
+    'kernel:update-plan',
+    (_event, missionID: string, proposal: PlanProposal) =>
+      client.updatePlan(missionID, proposal)
+  )
+  ipcMain.handle('kernel:confirm-plan', (_event, missionID: string) =>
+    client.confirmPlan(missionID)
   )
 
   createWindow()

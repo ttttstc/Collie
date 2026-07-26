@@ -20,6 +20,12 @@ import type {
   Language,
   MissionDraft,
   MissionDraftInput,
+  PlanDraft,
+  PlanProposal,
+  PlanRole,
+  PlanState,
+  PlanVersion,
+  RuntimeProfile,
   SettingsSnapshot
 } from '../shared/contracts'
 import './styles.css'
@@ -29,6 +35,11 @@ export type {
   Language,
   MissionDraft,
   MissionDraftInput,
+  PlanDraft,
+  PlanProposal,
+  PlanState,
+  PlanVersion,
+  RuntimeProfile,
   SettingsSnapshot
 } from '../shared/contracts'
 
@@ -36,6 +47,9 @@ interface AppProps {
   initialBootstrap: Bootstrap
   onMissionCreate: (input: MissionDraftInput) => Promise<MissionDraft>
   onMissionUpdate: (id: string, input: MissionDraftInput) => Promise<MissionDraft>
+  onPlanGenerate: (missionID: string, runtimeID: string) => Promise<PlanDraft>
+  onPlanUpdate: (missionID: string, proposal: PlanProposal) => Promise<PlanDraft>
+  onPlanConfirm: (missionID: string) => Promise<PlanVersion>
   onSettingsChange: (settings: SettingsSnapshot) => void | Promise<void>
 }
 
@@ -77,7 +91,39 @@ const messages = {
     constraintsHint: '每行一条约束',
     requirementsHint: '每行一条完成要求',
     saveFailed: '保存失败，请检查本地内核状态。',
-    missionCount: (count: number) => `${count} 个目标草稿`
+    missionCount: (count: number) => `${count} 个目标草稿`,
+    advisorRuntime: '参谋运行时',
+    useDefaultAdvisor: '默认参谋',
+    generatePlan: '生成初始计划',
+    generatingPlan: '参谋正在生成计划…',
+    plan: '初始计划',
+    acceptancePlan: '验收方案',
+    role: '角色',
+    dependencies: '依赖任务',
+    verificationMethod: '验证方法',
+    requiredEvidence: '所需证据',
+    approver: '验收人',
+    finalGate: '最终验收点',
+    savePlan: '保存计划草案',
+    confirmPlan: '确认并发布版本 1',
+    publishedPlan: (version: number) => `已发布计划版本 ${version}`,
+    planFailed: '计划操作失败，请检查参谋运行时或计划内容。',
+    settingsHeading: '设置与集成',
+    defaultAdvisor: '默认参谋运行时',
+    runtimeAvailable: '可用',
+    runtimeUnavailable: '不可用',
+    plannedStatus: '已规划',
+    stageTitle: '阶段名称',
+    stageObjective: '阶段目标',
+    taskTitle: '任务名称',
+    taskObjective: '任务目标',
+    roles: {
+      research: '调研',
+      design: '方案',
+      implementation: '实现',
+      verification: '验证',
+      review: '审查'
+    }
   },
   en: {
     navLabel: 'Primary navigation',
@@ -116,22 +162,58 @@ const messages = {
     constraintsHint: 'One constraint per line',
     requirementsHint: 'One completion requirement per line',
     saveFailed: 'Save failed. Check the local Kernel.',
-    missionCount: (count: number) => `${count} Mission drafts`
+    missionCount: (count: number) => `${count} Mission drafts`,
+    advisorRuntime: 'Advisor runtime',
+    useDefaultAdvisor: 'Default advisor',
+    generatePlan: 'Generate initial plan',
+    generatingPlan: 'Advisor is generating the plan…',
+    plan: 'Initial plan',
+    acceptancePlan: 'Acceptance plan',
+    role: 'Role',
+    dependencies: 'Task dependencies',
+    verificationMethod: 'Verification method',
+    requiredEvidence: 'Required evidence',
+    approver: 'Approver',
+    finalGate: 'Final gate',
+    savePlan: 'Save plan draft',
+    confirmPlan: 'Confirm and publish Version 1',
+    publishedPlan: (version: number) => `Published Plan Version ${version}`,
+    planFailed: 'Plan operation failed. Check the Advisor runtime or plan content.',
+    settingsHeading: 'Settings & integrations',
+    defaultAdvisor: 'Default Advisor runtime',
+    runtimeAvailable: 'Available',
+    runtimeUnavailable: 'Unavailable',
+    plannedStatus: 'Planned',
+    stageTitle: 'Stage name',
+    stageObjective: 'Stage objective',
+    taskTitle: 'Task name',
+    taskObjective: 'Task objective',
+    roles: {
+      research: 'Research',
+      design: 'Design',
+      implementation: 'Implementation',
+      verification: 'Verification',
+      review: 'Review'
+    }
   }
 } as const
 
 const navIcons = [Inbox, Target, ListTree, Blocks, Settings]
-type View = 'missions' | 'form' | 'detail'
+type View = 'missions' | 'form' | 'detail' | 'settings'
 type Copy = (typeof messages)[Language]
 
 export function App({
   initialBootstrap,
   onMissionCreate,
   onMissionUpdate,
+  onPlanConfirm,
+  onPlanGenerate,
+  onPlanUpdate,
   onSettingsChange
 }: AppProps): React.JSX.Element {
   const [settings, setSettings] = useState(initialBootstrap.settings)
   const [missions, setMissions] = useState(initialBootstrap.missions)
+  const [planStates, setPlanStates] = useState(initialBootstrap.plan_states)
   const [selectedMission, setSelectedMission] = useState<MissionDraft | null>(null)
   const [view, setView] = useState<View>('missions')
   const copy = messages[settings.language]
@@ -165,7 +247,73 @@ export function App({
         : [saved, ...current]
     })
     setSelectedMission(saved)
+    setPlanStates((current) => ({
+      ...current,
+      [saved.id]: current[saved.id] ?? { draft: null, current_version: null }
+    }))
     setView('detail')
+  }
+
+  const generatePlan = async (
+    missionID: string,
+    runtimeID: string
+  ): Promise<PlanDraft> => {
+    const draft = await onPlanGenerate(missionID, runtimeID)
+    setPlanStates((current) => ({
+      ...current,
+      [missionID]: {
+        draft,
+        current_version: current[missionID]?.current_version ?? null
+      }
+    }))
+    setMissions((current) =>
+      current.map((mission) =>
+        mission.id === missionID
+          ? { ...mission, advisor_runtime_id: runtimeID }
+          : mission
+      )
+    )
+    setSelectedMission((current) =>
+      current?.id === missionID
+        ? { ...current, advisor_runtime_id: runtimeID }
+        : current
+    )
+    return draft
+  }
+
+  const updatePlan = async (
+    missionID: string,
+    proposal: PlanProposal
+  ): Promise<PlanDraft> => {
+    const draft = await onPlanUpdate(missionID, proposal)
+    setPlanStates((current) => ({
+      ...current,
+      [missionID]: {
+        draft,
+        current_version: current[missionID]?.current_version ?? null
+      }
+    }))
+    return draft
+  }
+
+  const confirmPlan = async (missionID: string): Promise<PlanVersion> => {
+    const version = await onPlanConfirm(missionID)
+    setPlanStates((current) => ({
+      ...current,
+      [missionID]: {
+        draft: current[missionID]?.draft ?? null,
+        current_version: version
+      }
+    }))
+    setMissions((current) =>
+      current.map((mission) =>
+        mission.id === missionID ? { ...mission, status: 'planned' } : mission
+      )
+    )
+    setSelectedMission((current) =>
+      current?.id === missionID ? { ...current, status: 'planned' } : current
+    )
+    return version
   }
 
   return (
@@ -186,12 +334,20 @@ export function App({
             const Icon = navIcons[index]
             return (
               <button
-                className={index === 1 ? 'nav-item active' : 'nav-item'}
+                className={
+                  (index === 1 && view !== 'settings') ||
+                  (index === 4 && view === 'settings')
+                    ? 'nav-item active'
+                    : 'nav-item'
+                }
                 key={label}
                 onClick={() => {
                   if (index === 1 || index === 2) {
                     setSelectedMission(null)
                     setView('missions')
+                  } else if (index === 4) {
+                    setSelectedMission(null)
+                    setView('settings')
                   }
                 }}
                 type="button"
@@ -348,12 +504,32 @@ export function App({
         {view === 'detail' && selectedMission && (
           <MissionOverview
             copy={copy}
+            defaultAdvisorRuntimeID={settings.default_advisor_runtime_id}
             mission={selectedMission}
+            onGeneratePlan={generatePlan}
+            onConfirmPlan={confirmPlan}
+            onUpdatePlan={updatePlan}
             onBack={() => {
               setSelectedMission(null)
               setView('missions')
             }}
             onEdit={() => setView('form')}
+            planState={
+              planStates[selectedMission.id] ?? {
+                draft: null,
+                current_version: null
+              }
+            }
+            runtimeProfiles={initialBootstrap.runtime_profiles}
+          />
+        )}
+
+        {view === 'settings' && (
+          <SettingsPanel
+            copy={copy}
+            runtimeProfiles={initialBootstrap.runtime_profiles}
+            settings={settings}
+            onChange={saveSettings}
           />
         )}
       </main>
@@ -459,14 +635,26 @@ function MissionForm({
 
 function MissionOverview({
   copy,
+  defaultAdvisorRuntimeID,
   mission,
   onBack,
-  onEdit
+  onConfirmPlan,
+  onEdit,
+  onGeneratePlan,
+  onUpdatePlan,
+  planState,
+  runtimeProfiles
 }: {
   copy: Copy
+  defaultAdvisorRuntimeID: string
   mission: MissionDraft
   onBack: () => void
+  onConfirmPlan: (missionID: string) => Promise<PlanVersion>
   onEdit: () => void
+  onGeneratePlan: (missionID: string, runtimeID: string) => Promise<PlanDraft>
+  onUpdatePlan: (missionID: string, proposal: PlanProposal) => Promise<PlanDraft>
+  planState: PlanState
+  runtimeProfiles: RuntimeProfile[]
 }): React.JSX.Element {
   return (
     <section className="mission-detail">
@@ -475,13 +663,17 @@ function MissionOverview({
           <ArrowLeft aria-hidden="true" size={15} />
           {copy.back}
         </button>
-        <button className="secondary-button" onClick={onEdit} type="button">
-          <Pencil aria-hidden="true" size={14} />
-          {copy.edit}
-        </button>
+        {mission.status === 'draft' && (
+          <button className="secondary-button" onClick={onEdit} type="button">
+            <Pencil aria-hidden="true" size={14} />
+            {copy.edit}
+          </button>
+        )}
       </div>
       <div className="panel mission-overview">
-        <span className="draft-badge">{copy.draftStatus}</span>
+        <span className="draft-badge">
+          {mission.status === 'planned' ? copy.plannedStatus : copy.draftStatus}
+        </span>
         <h2>{mission.title}</h2>
         <dl>
           <div>
@@ -510,6 +702,481 @@ function MissionOverview({
           </div>
         </dl>
       </div>
+      <AdvisorPlanPanel
+        copy={copy}
+        defaultRuntimeID={defaultAdvisorRuntimeID}
+        mission={mission}
+        onConfirm={onConfirmPlan}
+        onGenerate={onGeneratePlan}
+        onUpdate={onUpdatePlan}
+        planState={planState}
+        runtimeProfiles={runtimeProfiles}
+      />
+    </section>
+  )
+}
+
+function AdvisorPlanPanel({
+  copy,
+  defaultRuntimeID,
+  mission,
+  onConfirm,
+  onGenerate,
+  onUpdate,
+  planState,
+  runtimeProfiles
+}: {
+  copy: Copy
+  defaultRuntimeID: string
+  mission: MissionDraft
+  onConfirm: (missionID: string) => Promise<PlanVersion>
+  onGenerate: (missionID: string, runtimeID: string) => Promise<PlanDraft>
+  onUpdate: (missionID: string, proposal: PlanProposal) => Promise<PlanDraft>
+  planState: PlanState
+  runtimeProfiles: RuntimeProfile[]
+}): React.JSX.Element {
+  const [runtimeID, setRuntimeID] = useState(
+    mission.advisor_runtime_id ??
+      planState.draft?.advisor_runtime_id ??
+      defaultRuntimeID
+  )
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const defaultRuntimeName =
+    runtimeProfiles.find((profile) => profile.id === defaultRuntimeID)?.display_name ??
+    defaultRuntimeID
+  const selectedRuntime = runtimeProfiles.find((profile) => profile.id === runtimeID)
+
+  const generate = async (): Promise<void> => {
+    setBusy(true)
+    setError('')
+    try {
+      await onGenerate(mission.id, runtimeID)
+    } catch {
+      setError(copy.planFailed)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (planState.current_version) {
+    const version = planState.current_version
+    return (
+      <section className="panel advisor-panel">
+        <div className="panel-title">
+          <div>
+            <span className="draft-badge">{copy.publishedPlan(version.version)}</span>
+            <h2>{copy.plan}</h2>
+          </div>
+          <CheckCircle2 aria-hidden="true" size={18} />
+        </div>
+        <p className="plan-summary">{version.proposal.summary}</p>
+        <div className="published-stages">
+          {version.proposal.stages.map((stage) => (
+            <div key={stage.id}>
+              <strong>{stage.title}</strong>
+              <span>{stage.tasks.map((task) => task.title).join(' · ')}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <section className="panel advisor-panel">
+      <div className="panel-title">
+        <div>
+          <h2>{copy.plan}</h2>
+          <span>{copy.useDefaultAdvisor}: {defaultRuntimeName}</span>
+        </div>
+      </div>
+      {!planState.draft && (
+        <div className="advisor-launch">
+          <label>
+            <span>{copy.advisorRuntime}</span>
+            <select
+              aria-label={copy.advisorRuntime}
+              onChange={(event) => setRuntimeID(event.target.value)}
+              value={runtimeID}
+            >
+              {runtimeProfiles.map((profile) => (
+                <option
+                  disabled={!profile.enabled || !profile.available}
+                  key={profile.id}
+                  value={profile.id}
+                >
+                  {profile.display_name} · {
+                    profile.available ? copy.runtimeAvailable : copy.runtimeUnavailable
+                  }
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="primary-button"
+            disabled={
+              busy ||
+              !selectedRuntime ||
+              !selectedRuntime.enabled ||
+              !selectedRuntime.available
+            }
+            onClick={() => void generate()}
+            type="button"
+          >
+            {busy ? copy.generatingPlan : copy.generatePlan}
+          </button>
+        </div>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {planState.draft && (
+        <PlanEditor
+          copy={copy}
+          key={planState.draft.updated_at}
+          missionID={mission.id}
+          onConfirm={onConfirm}
+          onUpdate={onUpdate}
+          proposal={planState.draft.proposal}
+        />
+      )}
+    </section>
+  )
+}
+
+function PlanEditor({
+  copy,
+  missionID,
+  onConfirm,
+  onUpdate,
+  proposal: initialProposal
+}: {
+  copy: Copy
+  missionID: string
+  onConfirm: (missionID: string) => Promise<PlanVersion>
+  onUpdate: (missionID: string, proposal: PlanProposal) => Promise<PlanDraft>
+  proposal: PlanProposal
+}): React.JSX.Element {
+  const [proposal, setProposal] = useState(initialProposal)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    setError('')
+    try {
+      await onUpdate(missionID, proposal)
+    } catch {
+      setError(copy.planFailed)
+      throw new Error(copy.planFailed)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirm = async (): Promise<void> => {
+    setBusy(true)
+    setError('')
+    try {
+      await onUpdate(missionID, proposal)
+      await onConfirm(missionID)
+    } catch {
+      setError(copy.planFailed)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const updateStage = (
+    stageIndex: number,
+    patch: Partial<PlanProposal['stages'][number]>
+  ): void => {
+    setProposal((current) => ({
+      ...current,
+      stages: current.stages.map((stage, index) =>
+        index === stageIndex ? { ...stage, ...patch } : stage
+      )
+    }))
+  }
+
+  const updateTask = (
+    stageIndex: number,
+    taskIndex: number,
+    patch: Partial<PlanProposal['stages'][number]['tasks'][number]>
+  ): void => {
+    setProposal((current) => ({
+      ...current,
+      stages: current.stages.map((stage, index) =>
+        index === stageIndex
+          ? {
+              ...stage,
+              tasks: stage.tasks.map((task, currentTaskIndex) =>
+                currentTaskIndex === taskIndex ? { ...task, ...patch } : task
+              )
+            }
+          : stage
+      )
+    }))
+  }
+
+  return (
+    <div className="plan-editor">
+      <label>
+        <span>{copy.plan}</span>
+        <textarea
+          onChange={(event) =>
+            setProposal((current) => ({ ...current, summary: event.target.value }))
+          }
+          rows={2}
+          value={proposal.summary}
+        />
+      </label>
+      {proposal.stages.map((stage, stageIndex) => (
+        <fieldset className="plan-stage" key={stage.id}>
+          <legend>{stage.id}</legend>
+          <label>
+            <span>{copy.stageTitle}</span>
+            <input
+              onChange={(event) => updateStage(stageIndex, { title: event.target.value })}
+              value={stage.title}
+            />
+          </label>
+          <label>
+            <span>{copy.stageObjective}</span>
+            <textarea
+              onChange={(event) =>
+                updateStage(stageIndex, { objective: event.target.value })
+              }
+              rows={2}
+              value={stage.objective}
+            />
+          </label>
+          {stage.tasks.map((task, taskIndex) => (
+            <div className="plan-task" key={task.id}>
+              <code>{task.id}</code>
+              <label>
+                <span>{copy.taskTitle}</span>
+                <input
+                  onChange={(event) =>
+                    updateTask(stageIndex, taskIndex, { title: event.target.value })
+                  }
+                  value={task.title}
+                />
+              </label>
+              <label>
+                <span>{copy.taskObjective}</span>
+                <textarea
+                  onChange={(event) =>
+                    updateTask(stageIndex, taskIndex, { objective: event.target.value })
+                  }
+                  rows={2}
+                  value={task.objective}
+                />
+              </label>
+              <div className="plan-inline-fields">
+                <label>
+                  <span>{copy.role}</span>
+                  <select
+                    onChange={(event) =>
+                      updateTask(stageIndex, taskIndex, {
+                        role: event.target.value as PlanRole
+                      })
+                    }
+                    value={task.role}
+                  >
+                    {(
+                      ['research', 'design', 'implementation', 'verification', 'review'] as PlanRole[]
+                    ).map((role) => (
+                      <option key={role} value={role}>{copy.roles[role]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>{copy.dependencies}</span>
+                  <input
+                    onChange={(event) =>
+                      updateTask(stageIndex, taskIndex, {
+                        depends_on: event.target.value
+                          .split(',')
+                          .map((value) => value.trim())
+                          .filter(Boolean)
+                      })
+                    }
+                    value={task.depends_on.join(', ')}
+                  />
+                </label>
+              </div>
+            </div>
+          ))}
+        </fieldset>
+      ))}
+      <div className="acceptance-editor">
+        <h3>{copy.acceptancePlan}</h3>
+        {proposal.acceptance_plan.checks.map((check, index) => (
+          <div className="acceptance-row" key={check.requirement_id}>
+            <code>{check.requirement_id}</code>
+            <label>
+              <span>{copy.verificationMethod}</span>
+              <input
+                onChange={(event) =>
+                  setProposal((current) => ({
+                    ...current,
+                    acceptance_plan: {
+                      ...current.acceptance_plan,
+                      checks: current.acceptance_plan.checks.map((item, itemIndex) =>
+                        itemIndex === index
+                          ? { ...item, verification_method: event.target.value }
+                          : item
+                      )
+                    }
+                  }))
+                }
+                value={check.verification_method}
+              />
+            </label>
+            <label>
+              <span>{copy.requiredEvidence}</span>
+              <input
+                onChange={(event) =>
+                  setProposal((current) => ({
+                    ...current,
+                    acceptance_plan: {
+                      ...current.acceptance_plan,
+                      checks: current.acceptance_plan.checks.map((item, itemIndex) =>
+                        itemIndex === index
+                          ? { ...item, required_evidence: event.target.value }
+                          : item
+                      )
+                    }
+                  }))
+                }
+                value={check.required_evidence}
+              />
+            </label>
+          </div>
+        ))}
+        {proposal.acceptance_plan.gates.map((gate, index) => (
+          <div className="gate-row" key={gate.id}>
+            <label>
+              <span>{gate.final ? copy.finalGate : copy.gates}</span>
+              <input
+                onChange={(event) =>
+                  setProposal((current) => ({
+                    ...current,
+                    acceptance_plan: {
+                      ...current.acceptance_plan,
+                      gates: current.acceptance_plan.gates.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, title: event.target.value } : item
+                      )
+                    }
+                  }))
+                }
+                value={gate.title}
+              />
+            </label>
+            <label>
+              <span>{copy.stageTitle}</span>
+              <select
+                onChange={(event) =>
+                  setProposal((current) => ({
+                    ...current,
+                    acceptance_plan: {
+                      ...current.acceptance_plan,
+                      gates: current.acceptance_plan.gates.map((item, itemIndex) =>
+                        itemIndex === index
+                          ? { ...item, after_stage_id: event.target.value }
+                          : item
+                      )
+                    }
+                  }))
+                }
+                value={gate.after_stage_id}
+              >
+                {proposal.stages.map((stage) => (
+                  <option key={stage.id} value={stage.id}>{stage.title}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>{copy.approver}</span>
+              <input
+                onChange={(event) =>
+                  setProposal((current) => ({
+                    ...current,
+                    acceptance_plan: {
+                      ...current.acceptance_plan,
+                      gates: current.acceptance_plan.gates.map((item, itemIndex) =>
+                        itemIndex === index
+                          ? { ...item, approver: event.target.value }
+                          : item
+                      )
+                    }
+                  }))
+                }
+                value={gate.approver}
+              />
+            </label>
+          </div>
+        ))}
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button
+          className="secondary-button"
+          disabled={busy}
+          onClick={() => void save().catch(() => undefined)}
+          type="button"
+        >
+          {copy.savePlan}
+        </button>
+        <button
+          className="primary-button"
+          disabled={busy}
+          onClick={() => void confirm()}
+          type="button"
+        >
+          {copy.confirmPlan}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function SettingsPanel({
+  copy,
+  onChange,
+  runtimeProfiles,
+  settings
+}: {
+  copy: Copy
+  onChange: (settings: SettingsSnapshot) => void
+  runtimeProfiles: RuntimeProfile[]
+  settings: SettingsSnapshot
+}): React.JSX.Element {
+  return (
+    <section className="panel settings-panel">
+      <h2>{copy.settingsHeading}</h2>
+      <label>
+        <span>{copy.defaultAdvisor}</span>
+        <select
+          aria-label={copy.defaultAdvisor}
+          onChange={(event) =>
+            onChange({ ...settings, default_advisor_runtime_id: event.target.value })
+          }
+          value={settings.default_advisor_runtime_id}
+        >
+          {runtimeProfiles.map((profile) => (
+            <option
+              disabled={!profile.enabled || !profile.available}
+              key={profile.id}
+              value={profile.id}
+            >
+              {profile.display_name} · {
+                profile.available ? copy.runtimeAvailable : copy.runtimeUnavailable
+              }
+            </option>
+          ))}
+        </select>
+      </label>
     </section>
   )
 }

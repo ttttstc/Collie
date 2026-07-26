@@ -33,3 +33,9 @@ npm run typecheck
 - `COLLIE_DATA_PATH`：SQLite 数据库路径。
 
 关闭桌面窗口后，Kernel 默认继续运行。后续可在设置中选择退出桌面端时同时停止 Kernel。
+
+## 参谋运行时
+
+Kernel 首次启动会注册 `Claude Code` 与 `Codex CLI` 两个本地 Runtime Profile，并诊断命令是否可用。账号与凭据继续使用各 CLI 的原生配置。
+
+在“设置与集成”中选择默认参谋运行时。进入目标概览后可以覆盖该选择，生成结构化初始计划与验收方案；计划只有经过用户确认后才发布为不可变的版本 1。

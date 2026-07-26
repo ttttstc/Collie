@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
-import type { MissionDraftInput, SettingsSnapshot } from '../shared/contracts'
+import type {
+  MissionDraftInput,
+  PlanProposal,
+  SettingsSnapshot
+} from '../shared/contracts'
 
 contextBridge.exposeInMainWorld('collie', {
   getBootstrap: () => ipcRenderer.invoke('kernel:get-bootstrap'),
@@ -9,5 +13,11 @@ contextBridge.exposeInMainWorld('collie', {
   createMission: (input: MissionDraftInput) =>
     ipcRenderer.invoke('kernel:create-mission', input),
   updateMission: (id: string, input: MissionDraftInput) =>
-    ipcRenderer.invoke('kernel:update-mission', id, input)
+    ipcRenderer.invoke('kernel:update-mission', id, input),
+  generatePlan: (missionID: string, runtimeID: string) =>
+    ipcRenderer.invoke('kernel:generate-plan', missionID, runtimeID),
+  updatePlan: (missionID: string, proposal: PlanProposal) =>
+    ipcRenderer.invoke('kernel:update-plan', missionID, proposal),
+  confirmPlan: (missionID: string) =>
+    ipcRenderer.invoke('kernel:confirm-plan', missionID)
 })

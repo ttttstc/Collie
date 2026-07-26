@@ -11,8 +11,9 @@ import (
 
 // Settings contains desktop behavior persisted by the Kernel.
 type Settings struct {
-	Language         string `json:"language"`
-	StopKernelOnExit bool   `json:"stop_kernel_on_exit"`
+	Language                string `json:"language"`
+	StopKernelOnExit        bool   `json:"stop_kernel_on_exit"`
+	DefaultAdvisorRuntimeID string `json:"default_advisor_runtime_id"`
 }
 
 // Store owns Collie's local SQLite connection.
@@ -60,6 +61,12 @@ func (s *Store) initialize() error {
 		)`,
 		`INSERT OR IGNORE INTO app_settings (id, language, stop_kernel_on_exit)
 		 VALUES (1, 'zh-CN', 0)`,
+		`CREATE TABLE IF NOT EXISTS app_preferences (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		)`,
+		`INSERT OR IGNORE INTO app_preferences (key, value)
+		 VALUES ('default_advisor_runtime_id', 'codex-default')`,
 		`CREATE TABLE IF NOT EXISTS kernel_meta (
 			key TEXT PRIMARY KEY,
 			value INTEGER NOT NULL
@@ -97,6 +104,44 @@ func (s *Store) initialize() error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS mission_events_timeline
 		 ON mission_events (mission_id, occurred_at)`,
+		`CREATE TABLE IF NOT EXISTS runtime_profiles (
+			id TEXT PRIMARY KEY,
+			display_name TEXT NOT NULL,
+			protocol_family TEXT NOT NULL,
+			command_name TEXT NOT NULL,
+			path_override TEXT NOT NULL,
+			fixed_args_json TEXT NOT NULL,
+			enabled INTEGER NOT NULL
+		)`,
+		`INSERT OR IGNORE INTO runtime_profiles
+		 (id, display_name, protocol_family, command_name, path_override, fixed_args_json, enabled)
+		 VALUES ('claude-default', 'Claude Code', 'claude', 'claude', '', '[]', 1)`,
+		`INSERT OR IGNORE INTO runtime_profiles
+		 (id, display_name, protocol_family, command_name, path_override, fixed_args_json, enabled)
+		 VALUES ('codex-default', 'Codex CLI', 'codex', 'codex', '', '[]', 1)`,
+		`CREATE TABLE IF NOT EXISTS mission_advisor_preferences (
+			mission_id TEXT PRIMARY KEY REFERENCES missions(id) ON DELETE CASCADE,
+			runtime_id TEXT NOT NULL REFERENCES runtime_profiles(id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS plan_drafts (
+			mission_id TEXT PRIMARY KEY REFERENCES missions(id) ON DELETE CASCADE,
+			id TEXT NOT NULL UNIQUE,
+			advisor_runtime_id TEXT NOT NULL REFERENCES runtime_profiles(id),
+			proposal_json TEXT NOT NULL,
+			status TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS plan_versions (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+			version INTEGER NOT NULL,
+			advisor_runtime_id TEXT NOT NULL REFERENCES runtime_profiles(id),
+			proposal_json TEXT NOT NULL,
+			status TEXT NOT NULL,
+			published_at TEXT NOT NULL,
+			UNIQUE (mission_id, version)
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {
@@ -116,6 +161,11 @@ func (s *Store) Settings() (Settings, error) {
 		return Settings{}, fmt.Errorf("read settings: %w", err)
 	}
 	settings.StopKernelOnExit = stopKernelOnExit != 0
+	if err := s.db.QueryRow(
+		`SELECT value FROM app_preferences WHERE key = 'default_advisor_runtime_id'`,
+	).Scan(&settings.DefaultAdvisorRuntimeID); err != nil {
+		return Settings{}, fmt.Errorf("read default advisor runtime: %w", err)
+	}
 	return settings, nil
 }
 
@@ -124,15 +174,29 @@ func (s *Store) UpdateSettings(settings Settings) error {
 	if settings.StopKernelOnExit {
 		stopKernelOnExit = 1
 	}
-	_, err := s.db.Exec(
+	transaction, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin settings update: %w", err)
+	}
+	defer transaction.Rollback()
+	if _, err := transaction.Exec(
 		`UPDATE app_settings
 		 SET language = ?, stop_kernel_on_exit = ?
 		 WHERE id = 1`,
 		settings.Language,
 		stopKernelOnExit,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("update settings: %w", err)
+	}
+	if _, err := transaction.Exec(
+		`UPDATE app_preferences SET value = ?
+		 WHERE key = 'default_advisor_runtime_id'`,
+		settings.DefaultAdvisorRuntimeID,
+	); err != nil {
+		return fmt.Errorf("update default advisor runtime: %w", err)
+	}
+	if err := transaction.Commit(); err != nil {
+		return fmt.Errorf("commit settings update: %w", err)
 	}
 	return nil
 }

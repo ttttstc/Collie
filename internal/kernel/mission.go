@@ -26,6 +26,7 @@ type MissionDraft struct {
 	Scope                  string                  `json:"scope"`
 	Constraints            []string                `json:"constraints"`
 	CompletionRequirements []CompletionRequirement `json:"completion_requirements"`
+	AdvisorRuntimeID       string                  `json:"advisor_runtime_id,omitempty"`
 	Status                 string                  `json:"status"`
 	CreatedAt              string                  `json:"created_at"`
 	UpdatedAt              string                  `json:"updated_at"`
@@ -398,6 +399,13 @@ func (s *Store) loadMissionDetails(mission *MissionDraft) error {
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate completion requirements: %w", err)
+	}
+	err = s.db.QueryRow(
+		`SELECT runtime_id FROM mission_advisor_preferences WHERE mission_id = ?`,
+		mission.ID,
+	).Scan(&mission.AdvisorRuntimeID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read mission advisor runtime: %w", err)
 	}
 	return nil
 }

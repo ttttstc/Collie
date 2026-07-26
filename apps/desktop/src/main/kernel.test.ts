@@ -65,7 +65,11 @@ test('仅在用户配置后随桌面端停止 Kernel', async () => {
     .mockResolvedValueOnce(
       new Response(
         JSON.stringify({
-          settings: { language: 'zh-CN', stop_kernel_on_exit: false },
+          settings: {
+            language: 'zh-CN',
+            stop_kernel_on_exit: false,
+            default_advisor_runtime_id: 'codex-default'
+          },
           kernel: { status: 'running', launch_count: 1 }
         }),
         { status: 200 }
@@ -74,7 +78,11 @@ test('仅在用户配置后随桌面端停止 Kernel', async () => {
     .mockResolvedValueOnce(
       new Response(
         JSON.stringify({
-          settings: { language: 'zh-CN', stop_kernel_on_exit: true },
+          settings: {
+            language: 'zh-CN',
+            stop_kernel_on_exit: true,
+            default_advisor_runtime_id: 'codex-default'
+          },
           kernel: { status: 'running', launch_count: 1 }
         }),
         { status: 200 }

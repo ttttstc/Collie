@@ -28,12 +28,14 @@ button:focus-visible {
 }
 
 input,
-textarea {
+textarea,
+select {
   font: inherit;
 }
 
 input:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+select:focus-visible {
   border-color: #78716c;
   outline: 2px solid #e7e5e4;
   outline-offset: 1px;
@@ -596,6 +598,151 @@ textarea:focus-visible {
 .mission-overview ul {
   margin: 0;
   padding-left: 18px;
+}
+
+.advisor-panel {
+  margin-top: 12px;
+  padding: 24px 26px;
+}
+
+.advisor-panel .panel-title > div > span:not(.draft-badge) {
+  display: block;
+  color: #78716c;
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.advisor-launch,
+.settings-panel > label {
+  display: grid;
+  max-width: 520px;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.advisor-launch label,
+.plan-editor label,
+.acceptance-editor label,
+.settings-panel > label {
+  display: grid;
+  gap: 6px;
+}
+
+.advisor-launch label > span,
+.plan-editor label > span,
+.acceptance-editor label > span,
+.settings-panel label > span {
+  color: #57534e;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.advisor-launch select,
+.plan-editor input,
+.plan-editor textarea,
+.plan-editor select,
+.settings-panel select {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid #d6d3d1;
+  border-radius: 7px;
+  background: #fff;
+  color: #171717;
+  padding: 9px 10px;
+}
+
+.plan-editor textarea {
+  resize: vertical;
+}
+
+.plan-editor {
+  display: grid;
+  gap: 16px;
+  border-top: 1px solid #f0efed;
+  margin-top: 18px;
+  padding-top: 18px;
+}
+
+.plan-stage {
+  display: grid;
+  gap: 12px;
+  border: 1px solid #e7e5e4;
+  border-radius: 8px;
+  margin: 0;
+  padding: 14px;
+}
+
+.plan-stage legend,
+.plan-task code,
+.acceptance-row code {
+  color: #78716c;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 10px;
+}
+
+.plan-task,
+.acceptance-row,
+.gate-row {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid #f0efed;
+  padding-top: 12px;
+}
+
+.plan-inline-fields,
+.acceptance-row,
+.gate-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.acceptance-editor {
+  display: grid;
+  gap: 14px;
+}
+
+.acceptance-editor h3 {
+  margin: 4px 0 0;
+  font-size: 14px;
+}
+
+.acceptance-row code {
+  grid-column: 1 / -1;
+}
+
+.plan-summary {
+  color: #57534e;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.published-stages {
+  display: grid;
+  border-top: 1px solid #f0efed;
+}
+
+.published-stages > div {
+  display: grid;
+  gap: 4px;
+  border-bottom: 1px solid #f0efed;
+  padding: 12px 0;
+}
+
+.published-stages strong {
+  font-size: 13px;
+}
+
+.published-stages span {
+  color: #78716c;
+  font-size: 11px;
+}
+
+.settings-panel {
+  max-width: 720px;
+}
+
+.settings-panel h2 {
+  margin: 0;
+  font-size: 20px;
 }
 
 @media (max-width: 820px) {

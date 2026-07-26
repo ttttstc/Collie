@@ -5,19 +5,23 @@ import {
   App,
   type Bootstrap,
   type MissionDraftInput,
+  type PlanProposal,
   type SettingsSnapshot
 } from './App'
 
 const fallback: Bootstrap = {
   settings: {
     language: 'zh-CN',
-    stop_kernel_on_exit: false
+    stop_kernel_on_exit: false,
+    default_advisor_runtime_id: 'codex-default'
   },
   kernel: {
     status: 'starting',
     launch_count: 0
   },
-  missions: []
+  missions: [],
+  runtime_profiles: [],
+  plan_states: {}
 }
 
 async function start(): Promise<void> {
@@ -39,6 +43,24 @@ async function start(): Promise<void> {
     }
     return window.collie.updateMission(id, input)
   }
+  const generatePlan = async (missionID: string, runtimeID: string) => {
+    if (!window.collie) {
+      throw new Error('Kernel bridge unavailable')
+    }
+    return window.collie.generatePlan(missionID, runtimeID)
+  }
+  const updatePlan = async (missionID: string, proposal: PlanProposal) => {
+    if (!window.collie) {
+      throw new Error('Kernel bridge unavailable')
+    }
+    return window.collie.updatePlan(missionID, proposal)
+  }
+  const confirmPlan = async (missionID: string) => {
+    if (!window.collie) {
+      throw new Error('Kernel bridge unavailable')
+    }
+    return window.collie.confirmPlan(missionID)
+  }
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
@@ -46,6 +68,9 @@ async function start(): Promise<void> {
         initialBootstrap={bootstrap}
         onMissionCreate={createMission}
         onMissionUpdate={updateMission}
+        onPlanConfirm={confirmPlan}
+        onPlanGenerate={generatePlan}
+        onPlanUpdate={updatePlan}
         onSettingsChange={updateSettings}
       />
     </StrictMode>

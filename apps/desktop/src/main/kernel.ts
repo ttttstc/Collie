@@ -4,6 +4,9 @@ import type {
   Bootstrap,
   MissionDraft,
   MissionDraftInput,
+  PlanDraft,
+  PlanProposal,
+  PlanVersion,
   SettingsSnapshot
 } from '../shared/contracts'
 
@@ -55,6 +58,35 @@ export class KernelClient {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input)
     })
+  }
+
+  async generatePlan(missionID: string, runtimeID: string): Promise<PlanDraft> {
+    return this.request<PlanDraft>(
+      `/api/missions/${encodeURIComponent(missionID)}/plan-draft/generate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runtime_id: runtimeID })
+      }
+    )
+  }
+
+  async updatePlan(missionID: string, proposal: PlanProposal): Promise<PlanDraft> {
+    return this.request<PlanDraft>(
+      `/api/missions/${encodeURIComponent(missionID)}/plan-draft`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(proposal)
+      }
+    )
+  }
+
+  async confirmPlan(missionID: string): Promise<PlanVersion> {
+    return this.request<PlanVersion>(
+      `/api/missions/${encodeURIComponent(missionID)}/plan-draft/confirm`,
+      { method: 'POST' }
+    )
   }
 
   async stopIfConfigured(): Promise<void> {
