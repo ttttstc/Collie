@@ -210,6 +210,24 @@ const messages = {
     approvalNote: '审批说明',
     demoApproval: '演示审批（明确标记为模拟）',
     acceptanceFailed: '验收操作失败，请检查证据或门禁状态。',
+    currentStage: '当前阶段',
+    activeTasks: '执行中任务',
+    blockedTasks: '阻塞任务',
+    pendingActions: '待处理节点',
+    acceptanceProgress: '验收进度',
+    stageView: '阶段视图',
+    taskMap: '任务地图',
+    showAll: '全部节点',
+    focusAttention: '聚焦阻塞',
+    focusGates: '聚焦待确认',
+    verificationNode: '验证节点',
+    noMatchingNodes: '当前没有符合条件的节点。',
+    evidenceStatuses: {
+      verified: '已验证',
+      pending: '待验证',
+      failed: '验证失败',
+      invalid: '无效'
+    },
     interventionKinds: {
       input_required: '执行需要输入',
       run_blocked: '执行被阻塞',
@@ -359,6 +377,24 @@ const messages = {
     approvalNote: 'Decision note',
     demoApproval: 'Demo approval (explicitly marked as mock)',
     acceptanceFailed: 'Acceptance action failed. Check evidence or gate state.',
+    currentStage: 'Current stage',
+    activeTasks: 'Running tasks',
+    blockedTasks: 'Blocked tasks',
+    pendingActions: 'Pending nodes',
+    acceptanceProgress: 'Acceptance progress',
+    stageView: 'Stage view',
+    taskMap: 'Task map',
+    showAll: 'All nodes',
+    focusAttention: 'Focus blockers',
+    focusGates: 'Focus confirmations',
+    verificationNode: 'Verification node',
+    noMatchingNodes: 'No matching nodes.',
+    evidenceStatuses: {
+      verified: 'Verified',
+      pending: 'Pending',
+      failed: 'Failed',
+      invalid: 'Invalid'
+    },
     interventionKinds: {
       input_required: 'Input required',
       run_blocked: 'Execution blocked',
@@ -434,6 +470,14 @@ export function App({
   const openInterventionCount = Object.values(executionStates).reduce(
     (count, state) =>
       count + state.interventions.filter((item) => item.status === 'open').length,
+    0
+  )
+  const activeMissionCount = Object.values(executionStates).filter((state) =>
+    state.tasks.some((task) => ['running', 'submitted', 'waiting_input'].includes(task.status))
+  ).length
+  const awaitingGateCount = Object.values(acceptanceStates).reduce(
+    (count, state) =>
+      count + state.gates.filter((gate) => gate.status === 'awaiting_approval').length,
     0
   )
 
@@ -773,8 +817,8 @@ export function App({
 
           <div className="metric-grid">
             <MetricCard label={copy.attention} value={String(openInterventionCount)} />
-            <MetricCard label={copy.active} value="0" />
-            <MetricCard label={copy.gates} value="0" />
+            <MetricCard label={copy.active} value={String(activeMissionCount)} />
+            <MetricCard label={copy.gates} value={String(awaitingGateCount)} />
           </div>
         </section>
 
@@ -819,19 +863,15 @@ export function App({
               </div>
               <div className="mission-list">
                 {missions.map((mission) => (
-                  <button
-                    className="mission-row"
+                  <MissionListRow
+                    acceptanceState={acceptanceStates[mission.id]}
+                    copy={copy}
+                    executionState={executionStates[mission.id]}
                     key={mission.id}
-                    onClick={() => openMission(mission)}
-                    type="button"
-                  >
-                    <span>
-                      <strong>{mission.title}</strong>
-                      <small>{mission.objective}</small>
-                    </span>
-                    <span className="draft-badge">{copy.draftStatus}</span>
-                    <ChevronRight aria-hidden="true" size={16} />
-                  </button>
+                    mission={mission}
+                    onOpen={() => openMission(mission)}
+                    planState={planStates[mission.id]}
+                  />
                 ))}
               </div>
             </section>
@@ -1332,6 +1372,12 @@ function MissionOverview({
       />
       {planState.current_version && (
         <>
+          <MissionProgressPanel
+            acceptanceState={acceptanceState}
+            copy={copy}
+            executionState={executionState}
+            plan={planState.current_version}
+          />
           <TaskExecutionPanel
             copy={copy}
             executionResources={executionResources}
@@ -1356,6 +1402,193 @@ function MissionOverview({
       )}
     </section>
   )
+}
+
+type ProgressFocus = 'all' | 'attention' | 'gates'
+
+function MissionProgressPanel({
+  acceptanceState,
+  copy,
+  executionState,
+  plan
+}: {
+  acceptanceState: AcceptanceState
+  copy: Copy
+  executionState: ExecutionState
+  plan: PlanVersion
+}): React.JSX.Element {
+  const [mode, setMode] = useState<'stages' | 'map'>('stages')
+  const [focus, setFocus] = useState<ProgressFocus>('all')
+  const attentionStatuses = [
+    'blocked',
+    'failed',
+    'needs_attention',
+    'evidence_insufficient',
+    'unknown',
+    'waiting_input'
+  ]
+  const visibleStages = plan.proposal.stages.filter((stage) => {
+    if (focus === 'all') return true
+    if (focus === 'attention') {
+      return executionState.tasks.some(
+        (task) =>
+          task.stage_id === stage.id && attentionStatuses.includes(task.status)
+      )
+    }
+    return acceptanceState.gates.some(
+      (gate) =>
+        gate.after_stage_id === stage.id && gate.status === 'awaiting_approval'
+    )
+  })
+  const statusText = (status: string): string =>
+    copy.taskStatuses[status as keyof typeof copy.taskStatuses] ??
+    copy.taskStatuses.unknown
+
+  return (
+    <section className="panel mission-progress-panel">
+      <div className="panel-title progress-panel-title">
+        <div>
+          <h2>{mode === 'stages' ? copy.stageView : copy.taskMap}</h2>
+          <span>{plan.proposal.summary}</span>
+        </div>
+        <div className="segmented-control" aria-label={copy.taskMap}>
+          <button
+            className={mode === 'stages' ? 'active' : ''}
+            onClick={() => setMode('stages')}
+            type="button"
+          >
+            {copy.stageView}
+          </button>
+          <button
+            className={mode === 'map' ? 'active' : ''}
+            onClick={() => setMode('map')}
+            type="button"
+          >
+            {copy.taskMap}
+          </button>
+        </div>
+      </div>
+      <div className="focus-controls">
+        {([
+          ['all', copy.showAll],
+          ['attention', copy.focusAttention],
+          ['gates', copy.focusGates]
+        ] as const).map(([value, label]) => (
+          <button
+            className={focus === value ? 'active' : ''}
+            key={value}
+            onClick={() => setFocus(value)}
+            type="button"
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {visibleStages.length === 0 && (
+        <p className="progress-empty">{copy.noMatchingNodes}</p>
+      )}
+      <div className={mode === 'map' ? 'task-map' : 'stage-view'}>
+        {visibleStages.map((stage, stageIndex) => {
+          const stageTasks = executionState.tasks.filter(
+            (task) => task.stage_id === stage.id
+          )
+          const visibleTasks = focus === 'attention'
+            ? stageTasks.filter((task) => attentionStatuses.includes(task.status))
+            : focus === 'gates'
+              ? []
+              : stageTasks
+          const stageGates = focus === 'attention'
+            ? []
+            : acceptanceState.gates.filter(
+                (gate) =>
+                  gate.after_stage_id === stage.id &&
+                  (focus !== 'gates' || gate.status === 'awaiting_approval')
+              )
+          const showVerification =
+            stageGates.length > 0 || stageIndex === plan.proposal.stages.length - 1
+
+          if (mode === 'stages') {
+            return (
+              <article className="stage-card" key={stage.id}>
+                <header>
+                  <span>{stageIndex + 1}</span>
+                  <div>
+                    <strong>{stage.title}</strong>
+                    <small>{stage.objective}</small>
+                  </div>
+                </header>
+                <div className="stage-task-list">
+                  {visibleTasks.map((task) => (
+                    <div className="stage-task-row" key={task.id}>
+                      <span>{task.title}</span>
+                      <small>{statusText(task.status)}</small>
+                    </div>
+                  ))}
+                  {stageGates.map((gate) => (
+                    <div className="stage-task-row gate-row" key={gate.id}>
+                      <span>{gate.title}</span>
+                      <small>{gateStatusText(copy, gate.status)}</small>
+                    </div>
+                  ))}
+                </div>
+              </article>
+            )
+          }
+
+          return (
+            <article className="map-stage" key={stage.id}>
+              <div className="map-stage-node">
+                <small>{copy.currentStage} {stageIndex + 1}</small>
+                <strong>{stage.title}</strong>
+              </div>
+              <div className="map-flow" aria-label={stage.title}>
+                {visibleTasks.map((task) => (
+                  <div className={`map-node status-${task.status}`} key={task.id}>
+                    <small>{copy.taskExecution}</small>
+                    <strong>{task.title}</strong>
+                    <span>{statusText(task.status)}</span>
+                  </div>
+                ))}
+                {showVerification && focus !== 'attention' &&
+                  acceptanceState.requirements.map((requirement) => (
+                    <div
+                      className={`map-node verification-node ${requirement.satisfied ? 'satisfied' : ''}`}
+                      key={`${stage.id}-${requirement.requirement.id}`}
+                    >
+                      <small>{copy.verificationNode}</small>
+                      <strong>{requirement.requirement.description}</strong>
+                      <span>
+                        {requirement.satisfied
+                          ? copy.evidenceSatisfied
+                          : copy.evidenceGap}
+                      </span>
+                    </div>
+                  ))}
+                {stageGates.map((gate) => (
+                  <div className={`map-node gate-node status-${gate.status}`} key={gate.id}>
+                    <small>{gate.final ? copy.finalGate : copy.approver}</small>
+                    <strong>{gate.title}</strong>
+                    <span>{gateStatusText(copy, gate.status)}</span>
+                  </div>
+                ))}
+              </div>
+            </article>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
+function gateStatusText(
+  copy: Copy,
+  status: string
+): string {
+  if (status === 'awaiting_approval') return copy.gateAwaiting
+  if (status === 'passed') return copy.gatePassed
+  if (status === 'rejected') return copy.gateRejected
+  return copy.gatePending
 }
 
 function AcceptancePanel({
@@ -1438,7 +1671,7 @@ function AcceptancePanel({
               {item.evidence.map((evidence) => (
                 <li key={evidence.id}>
                   <a href={evidence.external_uri}>{evidence.summary}</a>
-                  <span>{evidence.validation_status}</span>
+                  <span>{copy.evidenceStatuses[evidence.validation_status]}</span>
                 </li>
               ))}
             </ul>
@@ -2462,6 +2695,60 @@ function SettingsPanel({
         <p className="settings-hint">{copy.multiCADemoHint}</p>
       </fieldset>
     </section>
+  )
+}
+
+function MissionListRow({
+  acceptanceState,
+  copy,
+  executionState,
+  mission,
+  onOpen,
+  planState
+}: {
+  acceptanceState?: AcceptanceState
+  copy: Copy
+  executionState?: ExecutionState
+  mission: MissionDraft
+  onOpen: () => void
+  planState?: PlanState
+}): React.JSX.Element {
+  const tasks = executionState?.tasks ?? []
+  const stages = planState?.current_version?.proposal.stages ?? []
+  const currentStage =
+    stages.find((stage) =>
+      tasks.some((task) => task.stage_id === stage.id && task.status !== 'passed')
+    ) ?? stages.at(-1)
+  const running = tasks.filter((task) =>
+    ['running', 'submitted', 'waiting_input'].includes(task.status)
+  ).length
+  const blocked = tasks.filter((task) =>
+    ['blocked', 'failed', 'needs_attention', 'evidence_insufficient', 'unknown']
+      .includes(task.status)
+  ).length
+  const requirements = acceptanceState?.requirements ?? []
+  const accepted = requirements.filter((item) => item.satisfied).length
+
+  return (
+    <button className="mission-row mission-progress-row" onClick={onOpen} type="button">
+      <span className="mission-row-summary">
+        <strong>{mission.title}</strong>
+        <small>{mission.objective}</small>
+      </span>
+      <span className="mission-row-progress">
+        <small>{copy.currentStage}</small>
+        <strong>{currentStage?.title ?? '—'}</strong>
+        <span>{copy.activeTasks} {running} · {copy.blockedTasks} {blocked}</span>
+      </span>
+      <span className="mission-row-progress">
+        <small>{copy.acceptanceProgress}</small>
+        <strong>{accepted}/{requirements.length}</strong>
+      </span>
+      <span className="draft-badge">
+        {mission.status === 'planned' ? copy.plannedStatus : copy.draftStatus}
+      </span>
+      <ChevronRight aria-hidden="true" size={16} />
+    </button>
   )
 }
 

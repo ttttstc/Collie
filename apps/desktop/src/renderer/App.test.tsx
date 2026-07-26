@@ -614,9 +614,9 @@ test('用户用单 Agent CLI 执行 Task 并停在待验证状态', async () => 
   expect(startTaskRun).toHaveBeenCalledWith('task-1', {
     runtime_id: 'codex-default'
   })
-  expect(await screen.findByText('待验证')).toBeInTheDocument()
+  expect((await screen.findAllByText('待验证')).length).toBeGreaterThan(0)
   expect(screen.getByText('执行链路已完成并通过目标测试')).toBeInTheDocument()
-  expect(screen.queryByText('已通过')).not.toBeInTheDocument()
+  expect(screen.queryAllByText('已通过')).toHaveLength(0)
 })
 
 test('用户选择 MultiCA 小队执行 Task 且完成后停在待验证状态', async () => {
@@ -773,8 +773,8 @@ test('用户选择 MultiCA 小队执行 Task 且完成后停在待验证状态',
     executor_type: 'multica_squad',
     executor_id: 'squad-1'
   })
-  expect(await screen.findByText('待验证')).toBeInTheDocument()
-  expect(screen.queryByText('已通过')).not.toBeInTheDocument()
+  expect((await screen.findAllByText('待验证')).length).toBeGreaterThan(0)
+  expect(screen.queryAllByText('已通过')).toHaveLength(0)
 })
 
 test('用户可在设置中启用显式演示连接并刷新执行资源', async () => {
@@ -1052,8 +1052,32 @@ test('用户补充证据后通过显式模拟里程碑审批', async () => {
               status: 'published',
               proposal: {
                 summary: '交付',
-                stages: [],
-                acceptance_plan: { checks: [], gates: [] }
+                stages: [{
+                  id: 'stage-1',
+                  title: '交付阶段',
+                  objective: '完成实现与验证',
+                  tasks: [{
+                    id: 'task-1',
+                    title: '完成实现',
+                    objective: '交付能力',
+                    role: 'implementation',
+                    depends_on: []
+                  }]
+                }],
+                acceptance_plan: {
+                  checks: [{
+                    requirement_id: 'requirement-1',
+                    verification_method: '运行目标测试',
+                    required_evidence: '测试结果'
+                  }],
+                  gates: [{
+                    id: 'gate-1',
+                    title: '最终验收',
+                    after_stage_id: 'stage-1',
+                    approver: '目标负责人',
+                    final: true
+                  }]
+                }
               },
               published_at: '2026-07-27T00:00:00Z'
             }
@@ -1093,14 +1117,21 @@ test('用户补充证据后通过显式模拟里程碑审批', async () => {
   )
 
   await user.click(screen.getByRole('button', { name: /验收 MVP/ }))
-  expect(screen.getByText('证据缺口')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '阶段视图' })).toBeInTheDocument()
+  expect(screen.getAllByText('交付阶段').length).toBeGreaterThan(0)
+  await user.click(screen.getByRole('button', { name: '任务地图' }))
+  expect(screen.getByText('验证节点')).toBeInTheDocument()
+  expect(screen.getAllByText('最终验收').length).toBeGreaterThan(1)
+  expect(screen.getAllByText('证据缺口').length).toBeGreaterThan(0)
   await user.click(screen.getByRole('button', { name: '注入演示测试证据' }))
   expect(addEvidence).toHaveBeenCalledWith(mission.id, expect.objectContaining({
     task_id: task.id,
     requirement_id: 'requirement-1',
     validation_status: 'verified'
   }))
-  expect(await screen.findByText(/等待人工审批/)).toBeInTheDocument()
+  expect((await screen.findAllByText(/等待人工审批/)).length).toBeGreaterThan(0)
+  await user.click(screen.getByRole('button', { name: '聚焦待确认' }))
+  expect(screen.getAllByText('最终验收').length).toBeGreaterThan(0)
   await user.click(screen.getByRole('button', { name: '批准' }))
   expect(decideGate).toHaveBeenCalledWith(gate.id, {
     decision: 'approved',
@@ -1109,4 +1140,119 @@ test('用户补充证据后通过显式模拟里程碑审批', async () => {
     mock: true
   })
   expect(await screen.findByText(/已通过 · 目标负责人/)).toBeInTheDocument()
+})
+
+test('Mission 首页从权威快照展示阶段与实时计数', () => {
+  const mission = {
+    id: 'mission-dashboard',
+    title: '推进桌面 MVP',
+    objective: '完成真实交付',
+    scope: '桌面端',
+    constraints: [],
+    completion_requirements: [{ id: 'requirement-1', description: '验收通过' }],
+    status: 'planned' as const,
+    created_at: '2026-07-27T00:00:00Z',
+    updated_at: '2026-07-27T00:00:00Z'
+  }
+  const task = {
+    id: 'plan-dashboard__task-1',
+    mission_id: mission.id,
+    plan_id: 'plan-dashboard',
+    plan_version: 1,
+    stage_id: 'stage-delivery',
+    title: '执行交付',
+    objective: '完成实现',
+    role: 'implementation' as const,
+    depends_on: [],
+    status: 'running',
+    revision: 1
+  }
+  render(
+    <App
+      initialBootstrap={{
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
+        kernel: { status: 'running', launch_count: 1 },
+        missions: [mission],
+        runtime_profiles: [],
+        plan_states: {
+          [mission.id]: {
+            draft: null,
+            current_version: {
+              id: 'plan-dashboard',
+              mission_id: mission.id,
+              version: 1,
+              advisor_runtime_id: 'codex-default',
+              status: 'published',
+              proposal: {
+                summary: '交付',
+                stages: [{
+                  id: 'stage-delivery',
+                  title: '实现阶段',
+                  objective: '完成实现',
+                  tasks: [{
+                    id: 'task-1',
+                    title: '执行交付',
+                    objective: '完成实现',
+                    role: 'implementation',
+                    depends_on: []
+                  }]
+                }],
+                acceptance_plan: { checks: [], gates: [] }
+              },
+              published_at: '2026-07-27T00:00:00Z'
+            }
+          }
+        },
+        execution_states: {
+          [mission.id]: { tasks: [task], runs: [], interventions: [] }
+        },
+        acceptance_states: {
+          [mission.id]: {
+            requirements: [{
+              requirement: mission.completion_requirements[0],
+              verification_method: '人工验收',
+              required_evidence: '验收记录',
+              evidence: [],
+              satisfied: true,
+              gap: ''
+            }],
+            gates: [{
+              id: 'gate-dashboard',
+              mission_id: mission.id,
+              plan_id: 'plan-dashboard',
+              plan_version: 1,
+              title: '最终验收',
+              after_stage_id: 'stage-delivery',
+              approver: '负责人',
+              final: true,
+              status: 'awaiting_approval',
+              updated_at: '2026-07-27T00:00:00Z'
+            }],
+            decisions: []
+          }
+        }
+      }}
+      onExecutionStateGet={vi.fn()}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
+      onSettingsChange={vi.fn()}
+      onTaskRunStart={vi.fn()}
+    />
+  )
+
+  expect(screen.getByText('执行中目标').parentElement).toHaveTextContent('1')
+  expect(screen.getByText('待验收节点').parentElement).toHaveTextContent('1')
+  const missionRow = screen.getByRole('button', { name: /推进桌面 MVP/ })
+  expect(missionRow).toHaveTextContent('实现阶段')
+  expect(missionRow).toHaveTextContent('执行中任务 1')
+  expect(missionRow).toHaveTextContent('验收进度1/1')
 })

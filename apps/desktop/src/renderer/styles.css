@@ -476,6 +476,17 @@ select:focus-visible {
   display: block;
 }
 
+.mission-progress-row {
+  grid-template-columns: minmax(180px, 1.5fr) minmax(140px, 1fr) 80px auto 18px;
+}
+
+.mission-row-progress > span {
+  display: block;
+  color: #78716c;
+  margin-top: 4px;
+  font-size: 10px;
+}
+
 .mission-row strong {
   font-size: 13px;
 }
@@ -1057,6 +1068,184 @@ select:focus-visible {
   margin-top: 18px;
 }
 
+.mission-progress-panel {
+  margin-top: 18px;
+}
+
+.progress-panel-title {
+  align-items: flex-start;
+}
+
+.segmented-control,
+.focus-controls {
+  display: flex;
+  gap: 4px;
+  border-radius: 8px;
+  background: #f5f5f4;
+  padding: 3px;
+}
+
+.segmented-control button,
+.focus-controls button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #78716c;
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+.segmented-control button.active,
+.focus-controls button.active {
+  background: #fff;
+  color: #1c1917;
+  box-shadow: 0 1px 2px rgb(28 25 23 / 8%);
+}
+
+.focus-controls {
+  width: fit-content;
+  margin-top: 14px;
+}
+
+.stage-view,
+.task-map {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.stage-card,
+.map-stage {
+  border: 1px solid #e7e5e4;
+  border-radius: 10px;
+  padding: 14px;
+}
+
+.stage-card header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stage-card header > span {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 50%;
+  background: #1c1917;
+  color: #fff;
+  font-size: 11px;
+}
+
+.stage-card header small,
+.map-stage-node small {
+  display: block;
+  color: #78716c;
+  margin-top: 3px;
+}
+
+.stage-task-list {
+  display: grid;
+  gap: 6px;
+  border-left: 1px solid #d6d3d1;
+  margin: 10px 0 0 12px;
+  padding: 4px 0 0 22px;
+}
+
+.stage-task-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: 7px;
+  background: #fafaf9;
+  padding: 9px 10px;
+  font-size: 12px;
+}
+
+.stage-task-row small {
+  color: #78716c;
+}
+
+.gate-row {
+  border: 1px dashed #f59e0b;
+  background: #fffbeb;
+}
+
+.map-stage {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.map-stage-node {
+  border-left: 3px solid #1c1917;
+  padding: 6px 0 6px 10px;
+}
+
+.map-flow {
+  display: flex;
+  gap: 18px;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+}
+
+.map-node {
+  position: relative;
+  min-width: 170px;
+  border: 1px solid #e7e5e4;
+  border-radius: 9px;
+  background: #fff;
+  padding: 10px;
+}
+
+.map-node:not(:last-child)::after {
+  position: absolute;
+  top: 50%;
+  right: -19px;
+  width: 18px;
+  border-top: 1px solid #a8a29e;
+  content: '';
+}
+
+.map-node small,
+.map-node span {
+  display: block;
+  color: #78716c;
+  font-size: 10px;
+}
+
+.map-node strong {
+  display: block;
+  margin: 5px 0;
+  font-size: 12px;
+}
+
+.verification-node.satisfied {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.gate-node {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.status-needs_attention,
+.status-failed,
+.status-blocked,
+.status-rejected {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.progress-empty {
+  color: #78716c;
+  padding: 20px 0 6px;
+  font-size: 12px;
+}
+
 .acceptance-panel .panel-title select {
   max-width: 260px;
 }
@@ -1160,6 +1349,18 @@ select:focus-visible {
 @media (max-width: 900px) {
   .evidence-actions,
   .gate-card {
+    grid-template-columns: 1fr;
+  }
+
+  .mission-progress-row {
+    grid-template-columns: minmax(0, 1fr) auto 18px;
+  }
+
+  .mission-row-progress {
+    display: none;
+  }
+
+  .map-stage {
     grid-template-columns: 1fr;
   }
 }
