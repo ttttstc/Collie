@@ -2,7 +2,11 @@ module github.com/ttttstc/Collie
 
 go 1.26.1
 
-require github.com/multica-ai/multica/server v0.0.0-20260724193812-b0bae3f95ebe
+require (
+	github.com/gorilla/websocket v1.5.3
+	github.com/multica-ai/multica/server v0.0.0-20260724193812-b0bae3f95ebe
+	modernc.org/sqlite v1.54.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
@@ -14,5 +18,4 @@ require (
 	modernc.org/libc v1.74.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
-	modernc.org/sqlite v1.54.0 // indirect
 )

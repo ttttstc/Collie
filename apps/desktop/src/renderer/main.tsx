@@ -23,6 +23,7 @@ const fallback: Bootstrap = {
   },
   missions: [],
   runtime_profiles: [],
+  execution_resources: [],
   plan_states: {},
   execution_states: {}
 }
@@ -76,6 +77,12 @@ async function start(): Promise<void> {
     }
     return window.collie.getExecutionState(missionID)
   }
+  const listExecutionResources = async () => {
+    if (!window.collie) {
+      return []
+    }
+    return window.collie.listExecutionResources()
+  }
   const cancelRun = async (runID: string) => {
     if (!window.collie) {
       throw new Error('Kernel bridge unavailable')
@@ -87,6 +94,12 @@ async function start(): Promise<void> {
       throw new Error('Kernel bridge unavailable')
     }
     return window.collie.recoverRun(runID, input)
+  }
+  const supplementRun = async (runID: string, content: string) => {
+    if (!window.collie) {
+      throw new Error('Kernel bridge unavailable')
+    }
+    return window.collie.supplementRun(runID, content)
   }
 
   createRoot(document.getElementById('root')!).render(
@@ -100,8 +113,10 @@ async function start(): Promise<void> {
         onPlanUpdate={updatePlan}
         onTaskRunStart={startTaskRun}
         onExecutionStateGet={getExecutionState}
+        onExecutionResourcesGet={listExecutionResources}
         onRunCancel={cancelRun}
         onRunRecover={recoverRun}
+        onRunSupplement={supplementRun}
         onSettingsChange={updateSettings}
       />
     </StrictMode>

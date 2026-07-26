@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 
 import type {
   Bootstrap,
+  ExecutionResource,
   ExecutionState,
   MissionDraft,
   MissionDraftInput,
@@ -101,6 +102,10 @@ export class KernelClient {
     })
   }
 
+  async listExecutionResources(): Promise<ExecutionResource[]> {
+    return this.request<ExecutionResource[]>('/api/execution-resources')
+  }
+
   async getExecutionState(missionID: string): Promise<ExecutionState> {
     return this.request<ExecutionState>(
       `/api/missions/${encodeURIComponent(missionID)}/execution-state`
@@ -118,6 +123,14 @@ export class KernelClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input)
+    })
+  }
+
+  async supplementRun(runID: string, content: string): Promise<void> {
+    await this.request(`/api/runs/${encodeURIComponent(runID)}/input`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content })
     })
   }
 

@@ -53,6 +53,8 @@ type RunObservation struct {
 	ProgressSummary string
 	CurrentActivity string
 	SessionID       string
+	ExternalTaskID  string
+	ExternalIssueID string
 }
 
 // TaskExecutionRequest is the complete handoff to a direct CLI executor.
@@ -103,6 +105,10 @@ type RunRecord struct {
 	MissionID       string           `json:"mission_id"`
 	TaskID          string           `json:"task_id"`
 	BindingID       string           `json:"binding_id"`
+	ExecutorType    string           `json:"executor_type"`
+	ExecutorID      string           `json:"executor_id"`
+	ExternalTaskID  string           `json:"external_task_id"`
+	ExternalIssueID string           `json:"external_issue_id"`
 	Attempt         int              `json:"attempt"`
 	Status          string           `json:"status"`
 	ProgressSummary string           `json:"progress_summary"`
@@ -130,6 +136,8 @@ type InterventionRecord struct {
 
 // RecoveryRunContext contains inherited executor state for a new Run attempt.
 type RecoveryRunContext struct {
+	ExecutorType    string
+	ExecutorID      string
 	RuntimeID       string
 	Workspace       string
 	Model           string
@@ -236,6 +244,8 @@ func (s *Store) StartRunWithOptions(
 		MissionID:       task.MissionID,
 		TaskID:          task.ID,
 		BindingID:       bindingID,
+		ExecutorType:    "local_cli",
+		ExecutorID:      runtimeID,
 		Attempt:         1,
 		Status:          "submitted",
 		ProgressSummary: "已提交到执行器",
@@ -304,16 +314,104 @@ func (s *Store) StartRunWithOptions(
 	return run, nil
 }
 
+// StartExternalRun binds a ready Task to one external MultiCA Agent or Squad.
+func (s *Store) StartExternalRun(
+	task TaskRecord,
+	executorType string,
+	executorID string,
+	language string,
+) (RunRecord, error) {
+	if (executorType != "multica_agent" && executorType != "multica_squad") ||
+		strings.TrimSpace(executorID) == "" {
+		return RunRecord{}, errors.New("invalid external executor")
+	}
+	runID, err := newID("run")
+	if err != nil {
+		return RunRecord{}, err
+	}
+	bindingID, err := newID("binding")
+	if err != nil {
+		return RunRecord{}, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	progress := localized(language, "已提交到 MultiCA", "Submitted to MultiCA")
+	run := RunRecord{
+		ID: runID, MissionID: task.MissionID, TaskID: task.ID,
+		BindingID: bindingID, ExecutorType: executorType, ExecutorID: executorID,
+		Attempt: 1, Status: "submitted", ProgressSummary: progress,
+		LastActivityAt: now, StartedAt: now,
+	}
+	transaction, err := s.db.Begin()
+	if err != nil {
+		return RunRecord{}, fmt.Errorf("begin external run: %w", err)
+	}
+	defer transaction.Rollback()
+	result, err := transaction.Exec(
+		`UPDATE tasks SET status = 'running' WHERE id = ? AND status = 'ready'`,
+		task.ID,
+	)
+	if err != nil {
+		return RunRecord{}, fmt.Errorf("start external task: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil || affected != 1 {
+		return RunRecord{}, ErrTaskNotReady
+	}
+	if _, err := transaction.Exec(
+		`INSERT INTO execution_bindings
+		 (id, task_id, executor_type, runtime_id, workspace, model,
+		  thinking_level, executor_id, created_at)
+		 VALUES (?, ?, ?, 'multica-external', '', '', '', ?, ?)`,
+		bindingID,
+		task.ID,
+		executorType,
+		executorID,
+		now,
+	); err != nil {
+		return RunRecord{}, fmt.Errorf("create external binding: %w", err)
+	}
+	if _, err := transaction.Exec(
+		`INSERT INTO runs
+		 (id, mission_id, task_id, binding_id, attempt, status, progress_summary,
+		  current_activity, last_activity_at, session_id, report_json, error,
+		  started_at, finished_at, external_task_id, external_issue_id)
+		 VALUES (?, ?, ?, ?, 1, 'submitted', ?, '', ?, '', NULL, '', ?, NULL, '', '')`,
+		run.ID,
+		run.MissionID,
+		run.TaskID,
+		run.BindingID,
+		run.ProgressSummary,
+		now,
+		now,
+	); err != nil {
+		return RunRecord{}, fmt.Errorf("create external run: %w", err)
+	}
+	if err := appendMissionEvent(
+		transaction,
+		task.MissionID,
+		"run.submitted",
+		localized(language, "任务已提交到 MultiCA", "Task submitted to MultiCA"),
+		now,
+	); err != nil {
+		return RunRecord{}, err
+	}
+	if err := transaction.Commit(); err != nil {
+		return RunRecord{}, fmt.Errorf("commit external run: %w", err)
+	}
+	return run, nil
+}
+
 // StartRecoveryRun creates a new attempt without rewriting prior Run history.
 func (s *Store) StartRecoveryRun(
 	priorRunID string,
 	resumeSession bool,
 ) (RunRecord, RecoveryRunContext, error) {
 	var prior RunRecord
-	var runtimeID, workspace, model, thinkingLevel string
+	var executorType, executorID, runtimeID, workspace, model, thinkingLevel string
 	err := s.db.QueryRow(
 		`SELECT r.id, r.mission_id, r.task_id, r.attempt, r.status, r.session_id,
-		        b.runtime_id, b.workspace, b.model, b.thinking_level
+		        b.executor_type, b.executor_id, b.runtime_id, b.workspace,
+		        b.model, b.thinking_level
 		 FROM runs r
 		 JOIN execution_bindings b ON b.id = r.binding_id
 		 WHERE r.id = ?
@@ -329,6 +427,8 @@ func (s *Store) StartRecoveryRun(
 		&prior.Attempt,
 		&prior.Status,
 		&prior.SessionID,
+		&executorType,
+		&executorID,
 		&runtimeID,
 		&workspace,
 		&model,
@@ -363,6 +463,8 @@ func (s *Store) StartRecoveryRun(
 		MissionID:       prior.MissionID,
 		TaskID:          prior.TaskID,
 		BindingID:       bindingID,
+		ExecutorType:    executorType,
+		ExecutorID:      executorID,
 		Attempt:         prior.Attempt + 1,
 		Status:          "submitted",
 		ProgressSummary: "已提交恢复执行",
@@ -391,14 +493,16 @@ func (s *Store) StartRecoveryRun(
 	if _, err := transaction.Exec(
 		`INSERT INTO execution_bindings
 		 (id, task_id, executor_type, runtime_id, workspace, model,
-		  thinking_level, created_at)
-		 VALUES (?, ?, 'local_cli', ?, ?, ?, ?, ?)`,
+		  thinking_level, executor_id, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		bindingID,
 		prior.TaskID,
+		executorType,
 		runtimeID,
 		workspace,
 		model,
 		thinkingLevel,
+		executorID,
 		now,
 	); err != nil {
 		return RunRecord{}, RecoveryRunContext{}, fmt.Errorf("create recovery binding: %w", err)
@@ -442,6 +546,8 @@ func (s *Store) StartRecoveryRun(
 		return RunRecord{}, RecoveryRunContext{}, fmt.Errorf("commit recovery run: %w", err)
 	}
 	return run, RecoveryRunContext{
+		ExecutorType:    executorType,
+		ExecutorID:      executorID,
 		RuntimeID:       runtimeID,
 		Workspace:       workspace,
 		Model:           model,
@@ -540,7 +646,9 @@ func (s *Store) RecordRunObservation(runID string, observation RunObservation) e
 		`UPDATE runs
 		 SET status = ?, progress_summary = ?, current_activity = ?,
 		     last_activity_at = ?,
-		     session_id = CASE WHEN ? <> '' THEN ? ELSE session_id END
+		     session_id = CASE WHEN ? <> '' THEN ? ELSE session_id END,
+		     external_task_id = CASE WHEN ? <> '' THEN ? ELSE external_task_id END,
+		     external_issue_id = CASE WHEN ? <> '' THEN ? ELSE external_issue_id END
 		 WHERE id = ? AND status IN ('submitted', 'running', 'waiting_input', 'blocked')
 		   AND NOT EXISTS (
 		     SELECT 1 FROM runs newer
@@ -552,6 +660,10 @@ func (s *Store) RecordRunObservation(runID string, observation RunObservation) e
 		now,
 		observation.SessionID,
 		observation.SessionID,
+		observation.ExternalTaskID,
+		observation.ExternalTaskID,
+		observation.ExternalIssueID,
+		observation.ExternalIssueID,
 		runID,
 	)
 	if err != nil {
@@ -757,10 +869,15 @@ func (s *Store) FinishRun(
 // GetExecutionState returns current Tasks and all Run attempts for one Mission.
 func (s *Store) GetExecutionState(missionID string) (ExecutionState, error) {
 	rows, err := s.db.Query(
-		`SELECT id, mission_id, task_id, binding_id, attempt, status,
-		        progress_summary, current_activity, last_activity_at, session_id,
-		        report_json, error, started_at, COALESCE(finished_at, '')
-		 FROM runs WHERE mission_id = ? ORDER BY started_at, id`,
+		`SELECT r.id, r.mission_id, r.task_id, r.binding_id,
+		        b.executor_type, b.executor_id,
+		        r.external_task_id, r.external_issue_id,
+		        r.attempt, r.status, r.progress_summary, r.current_activity,
+		        r.last_activity_at, r.session_id, r.report_json, r.error,
+		        r.started_at, COALESCE(r.finished_at, '')
+		 FROM runs r
+		 JOIN execution_bindings b ON b.id = r.binding_id
+		 WHERE r.mission_id = ? ORDER BY r.started_at, r.id`,
 		missionID,
 	)
 	if err != nil {
@@ -775,6 +892,10 @@ func (s *Store) GetExecutionState(missionID string) (ExecutionState, error) {
 			&run.MissionID,
 			&run.TaskID,
 			&run.BindingID,
+			&run.ExecutorType,
+			&run.ExecutorID,
+			&run.ExternalTaskID,
+			&run.ExternalIssueID,
 			&run.Attempt,
 			&run.Status,
 			&run.ProgressSummary,
@@ -838,6 +959,23 @@ func (s *Store) listInterventions(missionID string) ([]InterventionRecord, error
 		records = append(records, record)
 	}
 	return records, rows.Err()
+}
+
+// GetRunExternalReference returns persisted MultiCA identifiers for an active Run.
+func (s *Store) GetRunExternalReference(
+	runID string,
+) (executorType string, externalTaskID string, externalIssueID string, err error) {
+	err = s.db.QueryRow(
+		`SELECT b.executor_type, r.external_task_id, r.external_issue_id
+		 FROM runs r
+		 JOIN execution_bindings b ON b.id = r.binding_id
+		 WHERE r.id = ?`,
+		runID,
+	).Scan(&executorType, &externalTaskID, &externalIssueID)
+	if err != nil {
+		return "", "", "", fmt.Errorf("get external run reference: %w", err)
+	}
+	return executorType, externalTaskID, externalIssueID, nil
 }
 
 func (s *Store) recoverInterruptedRuns() error {

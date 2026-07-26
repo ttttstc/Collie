@@ -25,12 +25,13 @@ type KernelInfo struct {
 
 // Bootstrap is the desktop's initial authoritative snapshot.
 type Bootstrap struct {
-	Settings        Settings                  `json:"settings"`
-	Kernel          KernelInfo                `json:"kernel"`
-	Missions        []MissionDraft            `json:"missions"`
-	RuntimeProfiles []RuntimeProfile          `json:"runtime_profiles"`
-	PlanStates      map[string]PlanState      `json:"plan_states"`
-	ExecutionStates map[string]ExecutionState `json:"execution_states"`
+	Settings           Settings                  `json:"settings"`
+	Kernel             KernelInfo                `json:"kernel"`
+	Missions           []MissionDraft            `json:"missions"`
+	RuntimeProfiles    []RuntimeProfile          `json:"runtime_profiles"`
+	ExecutionResources []ExecutionResource       `json:"execution_resources"`
+	PlanStates         map[string]PlanState      `json:"plan_states"`
+	ExecutionStates    map[string]ExecutionState `json:"execution_states"`
 }
 
 // Server exposes the Kernel's local HTTP interface.
@@ -39,6 +40,7 @@ type Server struct {
 	shutdown      func()
 	advisor       AdvisorGenerator
 	taskExecutor  TaskExecutor
+	multiCA       MultiCAProvider
 	workspaceRoot string
 	runMu         sync.Mutex
 	runCancels    map[string]context.CancelFunc
@@ -69,6 +71,13 @@ func WithTaskExecutor(executor TaskExecutor, workspaceRoot string) Option {
 	}
 }
 
+// WithMultiCAProvider registers the external MultiCA boundary.
+func WithMultiCAProvider(provider MultiCAProvider) Option {
+	return func(server *Server) {
+		server.multiCA = provider
+	}
+}
+
 // NewServer creates the local Kernel HTTP server.
 func NewServer(store *Store, options ...Option) *Server {
 	server := &Server{
@@ -87,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /api/bootstrap", s.bootstrap)
 	mux.HandleFunc("PUT /api/settings", s.updateSettings)
+	mux.HandleFunc("GET /api/execution-resources", s.listExecutionResources)
 	mux.HandleFunc("POST /api/shutdown", s.stop)
 	mux.HandleFunc("GET /api/missions", s.listMissions)
 	mux.HandleFunc("POST /api/missions", s.createMission)
@@ -105,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/missions/{missionID}/plan-state", s.getPlanState)
 	mux.HandleFunc("POST /api/tasks/{taskID}/runs", s.startTaskRun)
 	mux.HandleFunc("POST /api/runs/{runID}/cancel", s.cancelRun)
+	mux.HandleFunc("POST /api/runs/{runID}/input", s.supplementRun)
 	mux.HandleFunc("POST /api/runs/{runID}/recover", s.recoverRun)
 	mux.HandleFunc(
 		"GET /api/missions/{missionID}/execution-state",
@@ -117,7 +128,7 @@ func (s *Server) health(writer http.ResponseWriter, _ *http.Request) {
 	writeJSON(writer, http.StatusOK, Health{Status: "running", Version: "dev"})
 }
 
-func (s *Server) bootstrap(writer http.ResponseWriter, _ *http.Request) {
+func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 	settings, err := s.store.Settings()
 	if err != nil {
 		writeError(writer, err)
@@ -138,6 +149,7 @@ func (s *Server) bootstrap(writer http.ResponseWriter, _ *http.Request) {
 		writeError(writer, err)
 		return
 	}
+	executionResources, _ := s.executionResources(request.Context())
 	planStates := make(map[string]PlanState, len(missions))
 	executionStates := make(map[string]ExecutionState, len(missions))
 	for _, mission := range missions {
@@ -160,10 +172,11 @@ func (s *Server) bootstrap(writer http.ResponseWriter, _ *http.Request) {
 			Status:      "running",
 			LaunchCount: launchCount,
 		},
-		Missions:        missions,
-		RuntimeProfiles: runtimeProfiles,
-		PlanStates:      planStates,
-		ExecutionStates: executionStates,
+		Missions:           missions,
+		RuntimeProfiles:    runtimeProfiles,
+		ExecutionResources: executionResources,
+		PlanStates:         planStates,
+		ExecutionStates:    executionStates,
 	})
 }
 
@@ -188,6 +201,49 @@ func (s *Server) updateSettings(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 	writeJSON(writer, http.StatusOK, settings)
+}
+
+func (s *Server) multiCAConfig() (MultiCAConfig, error) {
+	settings, err := s.store.Settings()
+	if err != nil {
+		return MultiCAConfig{}, err
+	}
+	if settings.MultiCAMockEnabled {
+		return MultiCAConfig{
+			BaseURL: "mock://local", WorkspaceSlug: "demo", Language: settings.Language,
+		}, nil
+	}
+	if settings.MultiCABaseURL == "" || settings.MultiCAWorkspaceSlug == "" {
+		return MultiCAConfig{}, errors.New("MultiCA connection is incomplete")
+	}
+	token := ""
+	if settings.MultiCATokenEnv != "" {
+		token = os.Getenv(settings.MultiCATokenEnv)
+	}
+	return MultiCAConfig{
+		BaseURL: settings.MultiCABaseURL, WorkspaceSlug: settings.MultiCAWorkspaceSlug,
+		Token: token, Language: settings.Language,
+	}, nil
+}
+
+func (s *Server) executionResources(ctx context.Context) ([]ExecutionResource, error) {
+	if s.multiCA == nil {
+		return []ExecutionResource{}, nil
+	}
+	config, err := s.multiCAConfig()
+	if err != nil {
+		return []ExecutionResource{}, nil
+	}
+	return s.multiCA.Discover(ctx, config)
+}
+
+func (s *Server) listExecutionResources(writer http.ResponseWriter, request *http.Request) {
+	resources, err := s.executionResources(request.Context())
+	if err != nil {
+		writeJSON(writer, http.StatusBadGateway, map[string]string{"error": "MultiCA resources are unavailable"})
+		return
+	}
+	writeJSON(writer, http.StatusOK, resources)
 }
 
 func (s *Server) stop(writer http.ResponseWriter, _ *http.Request) {
@@ -416,24 +472,62 @@ func (s *Server) getPlanState(writer http.ResponseWriter, request *http.Request)
 }
 
 func (s *Server) startTaskRun(writer http.ResponseWriter, request *http.Request) {
-	if s.taskExecutor == nil || s.workspaceRoot == "" {
-		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "task executor is not configured"})
-		return
-	}
 	var input struct {
+		ExecutorType  string `json:"executor_type"`
+		ExecutorID    string `json:"executor_id"`
 		RuntimeID     string `json:"runtime_id"`
 		Model         string `json:"model"`
 		ThinkingLevel string `json:"thinking_level"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(request.Body, 64<<10))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || input.RuntimeID == "" {
+	if err := decoder.Decode(&input); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "executor selection is invalid"})
+		return
+	}
+	if input.ExecutorType == "" {
+		input.ExecutorType = "local_cli"
+	}
+	if input.ExecutorType == "local_cli" && input.RuntimeID == "" {
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "runtime profile is required"})
 		return
 	}
-	if _, err := s.store.RuntimeProfile(input.RuntimeID); err != nil {
-		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "runtime profile was not found"})
+	if input.ExecutorType == "local_cli" && (s.taskExecutor == nil || s.workspaceRoot == "") {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "task executor is not configured"})
 		return
+	}
+	if input.ExecutorType == "local_cli" {
+		if _, err := s.store.RuntimeProfile(input.RuntimeID); err != nil {
+			writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "runtime profile was not found"})
+			return
+		}
+	} else if input.ExecutorType != "multica_agent" && input.ExecutorType != "multica_squad" {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "executor type is unsupported"})
+		return
+	} else if s.multiCA == nil || input.ExecutorID == "" {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "MultiCA executor is not configured"})
+		return
+	}
+	selectedResource := ExecutionResource{}
+	if input.ExecutorType != "local_cli" {
+		resources, err := s.executionResources(request.Context())
+		if err != nil {
+			writeJSON(writer, http.StatusBadGateway, map[string]string{"error": "MultiCA resources are unavailable"})
+			return
+		}
+		found := false
+		for _, resource := range resources {
+			if resource.ID == input.ExecutorID &&
+				resource.Type == input.ExecutorType &&
+				resource.Available {
+				found = true
+				selectedResource = resource
+			}
+		}
+		if !found {
+			writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "MultiCA executor was not found"})
+			return
+		}
 	}
 	task, err := s.store.GetTask(request.PathValue("taskID"))
 	if err != nil {
@@ -465,18 +559,29 @@ func (s *Server) startTaskRun(writer http.ResponseWriter, request *http.Request)
 		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
-	workspace := filepath.Join(s.workspaceRoot, task.MissionID, task.ID)
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
-		writeError(writer, err)
-		return
+	var run RunRecord
+	workspace := ""
+	if input.ExecutorType == "local_cli" {
+		workspace = filepath.Join(s.workspaceRoot, task.MissionID, task.ID)
+		if err := os.MkdirAll(workspace, 0o755); err != nil {
+			writeError(writer, err)
+			return
+		}
+		run, err = s.store.StartRunWithOptions(
+			task,
+			input.RuntimeID,
+			workspace,
+			input.Model,
+			input.ThinkingLevel,
+		)
+	} else {
+		run, err = s.store.StartExternalRun(
+			task,
+			input.ExecutorType,
+			input.ExecutorID,
+			settings.Language,
+		)
 	}
-	run, err := s.store.StartRunWithOptions(
-		task,
-		input.RuntimeID,
-		workspace,
-		input.Model,
-		input.ThinkingLevel,
-	)
 	if errors.Is(err, ErrTaskNotReady) {
 		writeJSON(writer, http.StatusConflict, map[string]string{"error": "task is not ready"})
 		return
@@ -495,15 +600,19 @@ func (s *Server) startTaskRun(writer http.ResponseWriter, request *http.Request)
 		Prompt:        prompt,
 		Workspace:     workspace,
 	}
-	s.launchRun(run, executionRequest)
+	if input.ExecutorType == "local_cli" {
+		s.launchRun(run, executionRequest)
+	} else {
+		s.launchMultiCARun(
+			run,
+			executionRequest,
+			selectedResource,
+		)
+	}
 	writeJSON(writer, http.StatusAccepted, run)
 }
 
 func (s *Server) recoverRun(writer http.ResponseWriter, request *http.Request) {
-	if s.taskExecutor == nil {
-		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "task executor is not configured"})
-		return
-	}
 	var input struct {
 		Mode      string `json:"mode"`
 		UserInput string `json:"user_input"`
@@ -513,6 +622,23 @@ func (s *Server) recoverRun(writer http.ResponseWriter, request *http.Request) {
 	if err := decoder.Decode(&input); err != nil ||
 		(input.Mode != "resume" && input.Mode != "new") {
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "recovery mode is invalid"})
+		return
+	}
+	priorExecutorType, _, _, err := s.store.GetRunExternalReference(request.PathValue("runID"))
+	if err != nil {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": "run cannot be recovered"})
+		return
+	}
+	if priorExecutorType == "local_cli" && s.taskExecutor == nil {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "task executor is not configured"})
+		return
+	}
+	if priorExecutorType != "local_cli" && s.multiCA == nil {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "MultiCA executor is not configured"})
+		return
+	}
+	if priorExecutorType != "local_cli" && input.Mode == "resume" {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "MultiCA recovery requires a new Run"})
 		return
 	}
 	run, recovery, err := s.store.StartRecoveryRun(
@@ -564,7 +690,7 @@ func (s *Server) recoverRun(writer http.ResponseWriter, request *http.Request) {
 	if input.UserInput != "" {
 		prompt += "\n\n用户补充输入：\n" + input.UserInput
 	}
-	s.launchRun(run, TaskExecutionRequest{
+	executionRequest := TaskExecutionRequest{
 		Mission:         mission,
 		Plan:            *planState.CurrentVersion,
 		Task:            task,
@@ -574,7 +700,18 @@ func (s *Server) recoverRun(writer http.ResponseWriter, request *http.Request) {
 		Prompt:          prompt,
 		Workspace:       recovery.Workspace,
 		ResumeSessionID: recovery.ResumeSessionID,
-	})
+	}
+	if recovery.ExecutorType == "local_cli" {
+		s.launchRun(run, executionRequest)
+	} else {
+		s.launchMultiCARun(
+			run,
+			executionRequest,
+			ExecutionResource{
+				ID: recovery.ExecutorID, Type: recovery.ExecutorType, Available: true,
+			},
+		)
+	}
 	writeJSON(writer, http.StatusAccepted, run)
 }
 
@@ -593,6 +730,39 @@ func (s *Server) cancelRun(writer http.ResponseWriter, request *http.Request) {
 	writeJSON(writer, http.StatusAccepted, map[string]string{"status": "cancelled"})
 }
 
+func (s *Server) supplementRun(writer http.ResponseWriter, request *http.Request) {
+	if s.multiCA == nil {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "MultiCA executor is not configured"})
+		return
+	}
+	var input struct {
+		Content string `json:"content"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || input.Content == "" {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "input content is required"})
+		return
+	}
+	executorType, _, issueID, err := s.store.GetRunExternalReference(request.PathValue("runID"))
+	if err != nil ||
+		(executorType != "multica_agent" && executorType != "multica_squad") ||
+		issueID == "" {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": "run has no active MultiCA issue"})
+		return
+	}
+	config, err := s.multiCAConfig()
+	if err != nil {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "MultiCA connection is incomplete"})
+		return
+	}
+	if err := s.multiCA.Supplement(request.Context(), config, issueID, input.Content); err != nil {
+		writeJSON(writer, http.StatusBadGateway, map[string]string{"error": "MultiCA input was rejected"})
+		return
+	}
+	writeJSON(writer, http.StatusAccepted, map[string]string{"status": "accepted"})
+}
+
 func (s *Server) launchRun(run RunRecord, executionRequest TaskExecutionRequest) {
 	executionContext, cancel := context.WithCancel(context.Background())
 	s.runMu.Lock()
@@ -608,6 +778,44 @@ func (s *Server) launchRun(run RunRecord, executionRequest TaskExecutionRequest)
 		result, executeErr := s.taskExecutor.Execute(
 			executionContext,
 			executionRequest,
+			func(observation RunObservation) {
+				_ = s.store.RecordRunObservation(run.ID, observation)
+			},
+		)
+		if errors.Is(executeErr, context.Canceled) {
+			result.Status = "cancelled"
+			executeErr = nil
+		}
+		_ = s.store.FinishRun(run, result, executeErr)
+	}()
+}
+
+func (s *Server) launchMultiCARun(
+	run RunRecord,
+	executionRequest TaskExecutionRequest,
+	resource ExecutionResource,
+) {
+	executionContext, cancel := context.WithCancel(context.Background())
+	s.runMu.Lock()
+	s.runCancels[run.ID] = cancel
+	s.runMu.Unlock()
+	go func() {
+		defer func() {
+			cancel()
+			s.runMu.Lock()
+			delete(s.runCancels, run.ID)
+			s.runMu.Unlock()
+		}()
+		config, configErr := s.multiCAConfig()
+		if configErr != nil {
+			_ = s.store.FinishRun(run, TaskExecutionResult{}, configErr)
+			return
+		}
+		result, executeErr := s.multiCA.Execute(
+			executionContext,
+			config,
+			executionRequest,
+			resource,
 			func(observation RunObservation) {
 				_ = s.store.RecordRunObservation(run.ID, observation)
 			},

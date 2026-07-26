@@ -76,6 +76,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('kernel:cancel-run', (_event, runID: string) =>
     client.cancelRun(runID)
   )
+  ipcMain.handle('kernel:supplement-run', (_event, runID: string, content: string) =>
+    client.supplementRun(runID, content)
+  )
   ipcMain.handle(
     'kernel:recover-run',
     (_event, runID: string, input: RunRecoveryInput) =>
@@ -101,6 +104,9 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     'kernel:get-execution-state',
     (_event, missionID: string) => client.getExecutionState(missionID)
+  )
+  ipcMain.handle('kernel:list-execution-resources', () =>
+    client.listExecutionResources()
   )
 
   createWindow()

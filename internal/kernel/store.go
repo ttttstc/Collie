@@ -14,6 +14,10 @@ type Settings struct {
 	Language                string `json:"language"`
 	StopKernelOnExit        bool   `json:"stop_kernel_on_exit"`
 	DefaultAdvisorRuntimeID string `json:"default_advisor_runtime_id"`
+	MultiCABaseURL          string `json:"multica_base_url"`
+	MultiCAWorkspaceSlug    string `json:"multica_workspace_slug"`
+	MultiCATokenEnv         string `json:"multica_token_env"`
+	MultiCAMockEnabled      bool   `json:"multica_mock_enabled"`
 }
 
 // Store owns Collie's local SQLite connection.
@@ -71,6 +75,14 @@ func (s *Store) initialize() error {
 		)`,
 		`INSERT OR IGNORE INTO app_preferences (key, value)
 		 VALUES ('default_advisor_runtime_id', 'codex-default')`,
+		`INSERT OR IGNORE INTO app_preferences (key, value)
+		 VALUES ('multica_base_url', '')`,
+		`INSERT OR IGNORE INTO app_preferences (key, value)
+		 VALUES ('multica_workspace_slug', '')`,
+		`INSERT OR IGNORE INTO app_preferences (key, value)
+		 VALUES ('multica_token_env', 'MULTICA_TOKEN')`,
+		`INSERT OR IGNORE INTO app_preferences (key, value)
+		 VALUES ('multica_mock_enabled', '0')`,
 		`CREATE TABLE IF NOT EXISTS kernel_meta (
 			key TEXT PRIMARY KEY,
 			value INTEGER NOT NULL
@@ -123,6 +135,9 @@ func (s *Store) initialize() error {
 		`INSERT OR IGNORE INTO runtime_profiles
 		 (id, display_name, protocol_family, command_name, path_override, fixed_args_json, enabled)
 		 VALUES ('codex-default', 'Codex CLI', 'codex', 'codex', '', '[]', 1)`,
+		`INSERT OR IGNORE INTO runtime_profiles
+		 (id, display_name, protocol_family, command_name, path_override, fixed_args_json, enabled)
+		 VALUES ('multica-external', 'MultiCA 外部连接', 'multica', '', '', '[]', 1)`,
 		`CREATE TABLE IF NOT EXISTS mission_advisor_preferences (
 			mission_id TEXT PRIMARY KEY REFERENCES missions(id) ON DELETE CASCADE,
 			runtime_id TEXT NOT NULL REFERENCES runtime_profiles(id)
@@ -224,6 +239,27 @@ func (s *Store) initialize() error {
 	); err != nil {
 		return err
 	}
+	if err := s.ensureColumn(
+		"execution_bindings",
+		"executor_id",
+		"TEXT NOT NULL DEFAULT ''",
+	); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(
+		"runs",
+		"external_task_id",
+		"TEXT NOT NULL DEFAULT ''",
+	); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(
+		"runs",
+		"external_issue_id",
+		"TEXT NOT NULL DEFAULT ''",
+	); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -279,6 +315,29 @@ func (s *Store) Settings() (Settings, error) {
 	).Scan(&settings.DefaultAdvisorRuntimeID); err != nil {
 		return Settings{}, fmt.Errorf("read default advisor runtime: %w", err)
 	}
+	preferences := []struct {
+		key    string
+		target *string
+	}{
+		{"multica_base_url", &settings.MultiCABaseURL},
+		{"multica_workspace_slug", &settings.MultiCAWorkspaceSlug},
+		{"multica_token_env", &settings.MultiCATokenEnv},
+	}
+	for _, preference := range preferences {
+		if err := s.db.QueryRow(
+			`SELECT value FROM app_preferences WHERE key = ?`,
+			preference.key,
+		).Scan(preference.target); err != nil {
+			return Settings{}, fmt.Errorf("read %s: %w", preference.key, err)
+		}
+	}
+	var mockEnabled string
+	if err := s.db.QueryRow(
+		`SELECT value FROM app_preferences WHERE key = 'multica_mock_enabled'`,
+	).Scan(&mockEnabled); err != nil {
+		return Settings{}, fmt.Errorf("read multica_mock_enabled: %w", err)
+	}
+	settings.MultiCAMockEnabled = mockEnabled == "1"
 	return settings, nil
 }
 
@@ -307,6 +366,24 @@ func (s *Store) UpdateSettings(settings Settings) error {
 		settings.DefaultAdvisorRuntimeID,
 	); err != nil {
 		return fmt.Errorf("update default advisor runtime: %w", err)
+	}
+	preferences := map[string]string{
+		"multica_base_url":       settings.MultiCABaseURL,
+		"multica_workspace_slug": settings.MultiCAWorkspaceSlug,
+		"multica_token_env":      settings.MultiCATokenEnv,
+		"multica_mock_enabled":   "0",
+	}
+	if settings.MultiCAMockEnabled {
+		preferences["multica_mock_enabled"] = "1"
+	}
+	for key, value := range preferences {
+		if _, err := transaction.Exec(
+			`UPDATE app_preferences SET value = ? WHERE key = ?`,
+			value,
+			key,
+		); err != nil {
+			return fmt.Errorf("update %s: %w", key, err)
+		}
 	}
 	if err := transaction.Commit(); err != nil {
 		return fmt.Errorf("commit settings update: %w", err)

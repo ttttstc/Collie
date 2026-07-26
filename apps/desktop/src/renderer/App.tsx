@@ -17,6 +17,7 @@ import { useState, type FormEvent } from 'react'
 
 import type {
   Bootstrap,
+  ExecutionResource,
   ExecutionState,
   Language,
   MissionDraft,
@@ -59,8 +60,10 @@ interface AppProps {
   onPlanConfirm: (missionID: string) => Promise<PlanVersion>
   onTaskRunStart: (taskID: string, input: TaskRunInput) => Promise<RunRecord>
   onExecutionStateGet: (missionID: string) => Promise<ExecutionState>
+  onExecutionResourcesGet?: () => Promise<ExecutionResource[]>
   onRunCancel: (runID: string) => Promise<void>
   onRunRecover: (runID: string, input: RunRecoveryInput) => Promise<RunRecord>
+  onRunSupplement?: (runID: string, content: string) => Promise<void>
   onSettingsChange: (settings: SettingsSnapshot) => void | Promise<void>
 }
 
@@ -129,7 +132,10 @@ const messages = {
     taskTitle: '任务名称',
     taskObjective: '任务目标',
     taskExecution: '任务执行',
-    executionRuntime: '执行运行时',
+    executionRuntime: '执行资源',
+    directCLI: '单智能体命令行',
+    multiCAAgent: 'MultiCA 智能体',
+    multiCASquad: 'MultiCA 小队',
     executeTask: '开始执行',
     executingTask: '正在执行…',
     executionFailed: '任务启动失败，请检查执行运行时。',
@@ -140,10 +146,17 @@ const messages = {
     noInterventions: '当前没有待处理事项。',
     userInput: '补充输入',
     userInputHint: '补充执行所需信息',
+    sendInput: '发送补充输入',
     resumeSession: '恢复原会话',
     startNewRun: '启动新运行',
     cancelRun: '取消执行',
     interventionFailed: '干预操作失败，请重试。',
+    multiCAConnection: 'MultiCA 连接',
+    multiCABaseURL: '服务地址',
+    multiCAWorkspace: '工作区标识',
+    multiCATokenEnv: '令牌环境变量',
+    multiCADemo: '启用演示连接',
+    multiCADemoHint: '演示连接会生成清晰标记、可重置的本地数据。',
     interventionKinds: {
       input_required: '执行需要输入',
       run_blocked: '执行被阻塞',
@@ -239,7 +252,10 @@ const messages = {
     taskTitle: 'Task name',
     taskObjective: 'Task objective',
     taskExecution: 'Task execution',
-    executionRuntime: 'Execution runtime',
+    executionRuntime: 'Execution resource',
+    directCLI: 'Single-agent CLI',
+    multiCAAgent: 'MultiCA Agent',
+    multiCASquad: 'MultiCA Squad',
     executeTask: 'Start execution',
     executingTask: 'Executing…',
     executionFailed: 'Could not start the Task. Check the execution runtime.',
@@ -250,10 +266,17 @@ const messages = {
     noInterventions: 'No pending interventions.',
     userInput: 'Additional input',
     userInputHint: 'Add information required by the executor',
+    sendInput: 'Send additional input',
     resumeSession: 'Resume session',
     startNewRun: 'Start new run',
     cancelRun: 'Cancel execution',
     interventionFailed: 'Intervention failed. Try again.',
+    multiCAConnection: 'MultiCA connection',
+    multiCABaseURL: 'Service URL',
+    multiCAWorkspace: 'Workspace slug',
+    multiCATokenEnv: 'Token environment variable',
+    multiCADemo: 'Enable demo connector',
+    multiCADemoHint: 'The demo connector creates clearly marked, resettable local data.',
     interventionKinds: {
       input_required: 'Input required',
       run_blocked: 'Execution blocked',
@@ -296,11 +319,13 @@ export function App({
   onMissionCreate,
   onMissionUpdate,
   onExecutionStateGet,
+  onExecutionResourcesGet,
   onPlanConfirm,
   onPlanGenerate,
   onPlanUpdate,
   onRunCancel,
   onRunRecover,
+  onRunSupplement,
   onTaskRunStart,
   onSettingsChange
 }: AppProps): React.JSX.Element {
@@ -309,6 +334,9 @@ export function App({
   const [planStates, setPlanStates] = useState(initialBootstrap.plan_states)
   const [executionStates, setExecutionStates] = useState(
     initialBootstrap.execution_states
+  )
+  const [executionResources, setExecutionResources] = useState(
+    initialBootstrap.execution_resources ?? []
   )
   const [selectedMission, setSelectedMission] = useState<MissionDraft | null>(null)
   const [view, setView] = useState<View>('missions')
@@ -321,7 +349,11 @@ export function App({
 
   const saveSettings = (next: SettingsSnapshot): void => {
     setSettings(next)
-    void onSettingsChange(next)
+    void Promise.resolve(onSettingsChange(next)).then(async () => {
+      if (onExecutionResourcesGet) {
+        setExecutionResources(await onExecutionResourcesGet())
+      }
+    })
   }
 
   const switchLanguage = (): void => {
@@ -662,6 +694,7 @@ export function App({
             missions={missions}
             onCancel={cancelRun}
             onRecover={recoverRun}
+            onSupplement={onRunSupplement}
           />
         )}
 
@@ -685,6 +718,7 @@ export function App({
               }
             }
             runtimeProfiles={initialBootstrap.runtime_profiles}
+            executionResources={executionResources}
             executionState={
               executionStates[selectedMission.id] ?? {
                 tasks: [],
@@ -693,6 +727,8 @@ export function App({
               }
             }
             onStartTaskRun={startTaskRun}
+            onRunCancel={cancelRun}
+            onRunSupplement={onRunSupplement}
           />
         )}
 
@@ -714,7 +750,8 @@ function InterventionCenter({
   executionStates,
   missions,
   onCancel,
-  onRecover
+  onRecover,
+  onSupplement
 }: {
   copy: Copy
   executionStates: Record<string, ExecutionState>
@@ -726,6 +763,7 @@ function InterventionCenter({
     runID: string,
     input: RunRecoveryInput
   ) => Promise<void>
+  onSupplement?: (runID: string, content: string) => Promise<void>
 }): React.JSX.Element {
   const openItems = Object.values(executionStates).flatMap((state) =>
     state.interventions
@@ -750,6 +788,7 @@ function InterventionCenter({
               mission={missions.find((mission) => mission.id === item.mission_id)}
               onCancel={onCancel}
               onRecover={onRecover}
+              onSupplement={onSupplement}
               run={state.runs.find((run) => run.id === item.run_id)}
               task={state.tasks.find((task) => task.id === item.task_id)}
             />
@@ -766,6 +805,7 @@ function InterventionCard({
   mission,
   onCancel,
   onRecover,
+  onSupplement,
   run,
   task
 }: {
@@ -779,6 +819,7 @@ function InterventionCard({
     runID: string,
     input: RunRecoveryInput
   ) => Promise<void>
+  onSupplement?: (runID: string, content: string) => Promise<void>
   run?: RunRecord
   task?: ExecutionState['tasks'][number]
 }): React.JSX.Element {
@@ -827,9 +868,28 @@ function InterventionCard({
       </label>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="intervention-actions">
+        {(run?.executor_type === 'multica_agent' ||
+          run?.executor_type === 'multica_squad') &&
+          onSupplement && (
+          <button
+            className="secondary-button"
+            disabled={busy || !userInput.trim()}
+            onClick={() =>
+              void act(() => onSupplement(intervention.run_id, userInput.trim()))
+            }
+            type="button"
+          >
+            {copy.sendInput}
+          </button>
+        )}
         <button
           className="secondary-button"
-          disabled={busy || !run?.session_id}
+          disabled={
+            busy ||
+            !run?.session_id ||
+            run.executor_type === 'multica_agent' ||
+            run.executor_type === 'multica_squad'
+          }
           onClick={() =>
             void act(() =>
               onRecover(intervention.mission_id, intervention.task_id, intervention.run_id, {
@@ -975,6 +1035,7 @@ function MissionForm({
 function MissionOverview({
   copy,
   defaultAdvisorRuntimeID,
+  executionResources,
   executionState,
   mission,
   onBack,
@@ -982,12 +1043,15 @@ function MissionOverview({
   onEdit,
   onGeneratePlan,
   onStartTaskRun,
+  onRunCancel,
+  onRunSupplement,
   onUpdatePlan,
   planState,
   runtimeProfiles
 }: {
   copy: Copy
   defaultAdvisorRuntimeID: string
+  executionResources: ExecutionResource[]
   executionState: ExecutionState
   mission: MissionDraft
   onBack: () => void
@@ -999,6 +1063,8 @@ function MissionOverview({
     taskID: string,
     input: TaskRunInput
   ) => Promise<void>
+  onRunCancel: (missionID: string, runID: string) => Promise<void>
+  onRunSupplement?: (runID: string, content: string) => Promise<void>
   onUpdatePlan: (missionID: string, proposal: PlanProposal) => Promise<PlanDraft>
   planState: PlanState
   runtimeProfiles: RuntimeProfile[]
@@ -1062,9 +1128,12 @@ function MissionOverview({
       {planState.current_version && (
         <TaskExecutionPanel
           copy={copy}
+          executionResources={executionResources}
           executionState={executionState}
           missionID={mission.id}
           onStart={onStartTaskRun}
+          onCancel={onRunCancel}
+          onSupplement={onRunSupplement}
           runtimeProfiles={runtimeProfiles}
         />
       )}
@@ -1074,34 +1143,55 @@ function MissionOverview({
 
 function TaskExecutionPanel({
   copy,
+  executionResources,
   executionState,
   missionID,
+  onCancel,
   onStart,
+  onSupplement,
   runtimeProfiles
 }: {
   copy: Copy
+  executionResources: ExecutionResource[]
   executionState: ExecutionState
   missionID: string
+  onCancel: (missionID: string, runID: string) => Promise<void>
   onStart: (missionID: string, taskID: string, input: TaskRunInput) => Promise<void>
+  onSupplement?: (runID: string, content: string) => Promise<void>
   runtimeProfiles: RuntimeProfile[]
 }): React.JSX.Element {
   const availableRuntimes = runtimeProfiles.filter(
-    (profile) => profile.enabled && profile.available
+    (profile) =>
+      profile.protocol_family !== 'multica' && profile.enabled && profile.available
   )
-  const [runtimeIDs, setRuntimeIDs] = useState<Record<string, string>>({})
+  const availableResources = executionResources.filter((resource) => resource.available)
+  const defaultSelection = availableRuntimes[0]
+    ? `local_cli:${availableRuntimes[0].id}`
+    : availableResources[0]
+      ? `${availableResources[0].type}:${availableResources[0].id}`
+      : ''
+  const [selections, setSelections] = useState<Record<string, string>>({})
+  const [supplementInputs, setSupplementInputs] = useState<Record<string, string>>({})
   const [runningTaskID, setRunningTaskID] = useState('')
   const [error, setError] = useState('')
 
   const execute = async (taskID: string): Promise<void> => {
-    const runtimeID = runtimeIDs[taskID] ?? availableRuntimes[0]?.id
-    if (!runtimeID) {
+    const selection = selections[taskID] ?? defaultSelection
+    if (!selection) {
       setError(copy.executionFailed)
       return
     }
+    const separator = selection.indexOf(':')
+    const executorType = selection.slice(0, separator) as TaskRunInput['executor_type']
+    const executorID = selection.slice(separator + 1)
+    const input: TaskRunInput =
+      executorType === 'local_cli'
+        ? { runtime_id: executorID }
+        : { executor_type: executorType, executor_id: executorID }
     setRunningTaskID(taskID)
     setError('')
     try {
-      await onStart(missionID, taskID, { runtime_id: runtimeID })
+      await onStart(missionID, taskID, input)
     } catch {
       setError(copy.executionFailed)
     } finally {
@@ -1162,18 +1252,34 @@ function TaskExecutionPanel({
                     <select
                       aria-label={`${task.title} · ${copy.executionRuntime}`}
                       onChange={(event) =>
-                        setRuntimeIDs((current) => ({
+                        setSelections((current) => ({
                           ...current,
                           [task.id]: event.target.value
                         }))
                       }
-                      value={runtimeIDs[task.id] ?? availableRuntimes[0]?.id ?? ''}
+                      value={selections[task.id] ?? defaultSelection}
                     >
-                      {availableRuntimes.map((profile) => (
-                        <option key={profile.id} value={profile.id}>
-                          {profile.display_name}
-                        </option>
-                      ))}
+                      <optgroup label={copy.directCLI}>
+                        {availableRuntimes.map((profile) => (
+                          <option key={profile.id} value={`local_cli:${profile.id}`}>
+                            {profile.display_name}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="MultiCA">
+                        {availableResources.map((resource) => (
+                          <option
+                            key={`${resource.type}:${resource.id}`}
+                            value={`${resource.type}:${resource.id}`}
+                          >
+                            {
+                              resource.type === 'multica_agent'
+                                ? copy.multiCAAgent
+                                : copy.multiCASquad
+                            } · {resource.display_name}
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   </label>
                   <button
@@ -1186,6 +1292,48 @@ function TaskExecutionPanel({
                   </button>
                 </div>
               )}
+              {run &&
+                (run.executor_type === 'multica_agent' ||
+                  run.executor_type === 'multica_squad') &&
+                ['submitted', 'running', 'waiting_input', 'blocked', 'unknown']
+                  .includes(run.status) && (
+                  <div className="task-actions multica-actions">
+                    {onSupplement && (
+                      <label>
+                        <span>{copy.userInput}</span>
+                        <textarea
+                          aria-label={`${task.title} · ${copy.userInput}`}
+                          onChange={(event) =>
+                            setSupplementInputs((current) => ({
+                              ...current,
+                              [run.id]: event.target.value
+                            }))
+                          }
+                          placeholder={copy.userInputHint}
+                          rows={2}
+                          value={supplementInputs[run.id] ?? ''}
+                        />
+                        <button
+                          className="secondary-button"
+                          disabled={!supplementInputs[run.id]?.trim()}
+                          onClick={() =>
+                            void onSupplement(run.id, supplementInputs[run.id].trim())
+                          }
+                          type="button"
+                        >
+                          {copy.sendInput}
+                        </button>
+                      </label>
+                    )}
+                    <button
+                      className="text-button danger-button"
+                      onClick={() => void onCancel(missionID, run.id)}
+                      type="button"
+                    >
+                      {copy.cancelRun}
+                    </button>
+                  </div>
+                )}
             </article>
           )
         })}
@@ -1279,7 +1427,9 @@ function AdvisorPlanPanel({
               onChange={(event) => setRuntimeID(event.target.value)}
               value={runtimeID}
             >
-              {runtimeProfiles.map((profile) => (
+              {runtimeProfiles
+                .filter((profile) => profile.protocol_family !== 'multica')
+                .map((profile) => (
                 <option
                   disabled={!profile.enabled || !profile.available}
                   key={profile.id}
@@ -1289,7 +1439,7 @@ function AdvisorPlanPanel({
                     profile.available ? copy.runtimeAvailable : copy.runtimeUnavailable
                   }
                 </option>
-              ))}
+                ))}
             </select>
           </label>
           <button
@@ -1643,7 +1793,9 @@ function SettingsPanel({
           }
           value={settings.default_advisor_runtime_id}
         >
-          {runtimeProfiles.map((profile) => (
+          {runtimeProfiles
+            .filter((profile) => profile.protocol_family !== 'multica')
+            .map((profile) => (
             <option
               disabled={!profile.enabled || !profile.available}
               key={profile.id}
@@ -1653,9 +1805,56 @@ function SettingsPanel({
                 profile.available ? copy.runtimeAvailable : copy.runtimeUnavailable
               }
             </option>
-          ))}
+            ))}
         </select>
       </label>
+      <fieldset className="settings-group">
+        <legend>{copy.multiCAConnection}</legend>
+        <label>
+          <span>{copy.multiCABaseURL}</span>
+          <input
+            defaultValue={settings.multica_base_url ?? ''}
+            disabled={settings.multica_mock_enabled}
+            onBlur={(event) =>
+              onChange({ ...settings, multica_base_url: event.target.value.trim() })
+            }
+          />
+        </label>
+        <label>
+          <span>{copy.multiCAWorkspace}</span>
+          <input
+            defaultValue={settings.multica_workspace_slug ?? ''}
+            disabled={settings.multica_mock_enabled}
+            onBlur={(event) =>
+              onChange({
+                ...settings,
+                multica_workspace_slug: event.target.value.trim()
+              })
+            }
+          />
+        </label>
+        <label>
+          <span>{copy.multiCATokenEnv}</span>
+          <input
+            defaultValue={settings.multica_token_env ?? 'MULTICA_TOKEN'}
+            disabled={settings.multica_mock_enabled}
+            onBlur={(event) =>
+              onChange({ ...settings, multica_token_env: event.target.value.trim() })
+            }
+          />
+        </label>
+        <label className="checkbox-row">
+          <input
+            checked={settings.multica_mock_enabled ?? false}
+            onChange={(event) =>
+              onChange({ ...settings, multica_mock_enabled: event.target.checked })
+            }
+            type="checkbox"
+          />
+          <span>{copy.multiCADemo}</span>
+        </label>
+        <p className="settings-hint">{copy.multiCADemoHint}</p>
+      </fieldset>
     </section>
   )
 }

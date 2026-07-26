@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
@@ -579,6 +579,213 @@ test('用户用单 Agent CLI 执行 Task 并停在待验证状态', async () => 
   expect(await screen.findByText('待验证')).toBeInTheDocument()
   expect(screen.getByText('执行链路已完成并通过目标测试')).toBeInTheDocument()
   expect(screen.queryByText('已通过')).not.toBeInTheDocument()
+})
+
+test('用户选择 MultiCA 小队执行 Task 且完成后停在待验证状态', async () => {
+  const user = userEvent.setup()
+  const mission = {
+    id: 'mission-multica',
+    title: '通过 MultiCA 交付',
+    objective: '验证外部执行',
+    scope: '一个任务',
+    constraints: [],
+    completion_requirements: [{ id: 'requirement-1', description: '报告可验证' }],
+    status: 'planned' as const,
+    created_at: '2026-07-27T00:00:00Z',
+    updated_at: '2026-07-27T00:00:00Z'
+  }
+  const task = {
+    id: 'task-multica',
+    mission_id: mission.id,
+    plan_id: 'plan-1',
+    plan_version: 1,
+    stage_id: 'stage-1',
+    title: '实现外部适配',
+    objective: '通过小队执行',
+    role: 'implementation' as const,
+    depends_on: [],
+    status: 'ready',
+    revision: 1
+  }
+  const proposal = {
+    summary: '外部执行',
+    stages: [{
+      id: 'stage-1',
+      title: '实现',
+      objective: '完成适配',
+      tasks: [{
+        id: task.id,
+        title: task.title,
+        objective: task.objective,
+        role: task.role,
+        depends_on: []
+      }]
+    }],
+    acceptance_plan: {
+      checks: [{
+        requirement_id: 'requirement-1',
+        verification_method: '检查报告',
+        required_evidence: '执行报告'
+      }],
+      gates: [{
+        id: 'gate-final',
+        title: '最终验收',
+        after_stage_id: 'stage-1',
+        approver: '负责人',
+        final: true
+      }]
+    }
+  }
+  const startTaskRun = vi.fn().mockResolvedValue({
+    id: 'run-multica',
+    mission_id: mission.id,
+    task_id: task.id,
+    binding_id: 'binding-multica',
+    executor_type: 'multica_squad',
+    executor_id: 'squad-1',
+    attempt: 1,
+    status: 'submitted',
+    progress_summary: '已提交到 MultiCA',
+    current_activity: '',
+    last_activity_at: '2026-07-27T00:01:00Z',
+    session_id: '',
+    report: null,
+    error: '',
+    started_at: '2026-07-27T00:01:00Z'
+  })
+  const getExecutionState = vi.fn().mockResolvedValue({
+    tasks: [{ ...task, status: 'verifying' }],
+    runs: [{
+      ...(await startTaskRun()),
+      status: 'succeeded',
+      external_task_id: 'external-task-1',
+      external_issue_id: 'external-issue-1',
+      report: {
+        schema_version: '1.0',
+        outcome: 'completed',
+        summary: '小队执行完成',
+        completed_work: ['实现外部适配'],
+        remaining_work: [],
+        artifacts: [],
+        verification_results: [],
+        evidence: [],
+        issues: [],
+        deviations: [],
+        unresolved_questions: [],
+        next_steps: ['进入控制面验证'],
+        handoff_summary: '等待验证'
+      }
+    }],
+    interventions: []
+  })
+  startTaskRun.mockClear()
+
+  render(
+    <App
+      initialBootstrap={{
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
+        kernel: { status: 'running', launch_count: 1 },
+        missions: [mission],
+        runtime_profiles: [],
+        execution_resources: [{
+          id: 'squad-1',
+          type: 'multica_squad',
+          display_name: '交付小队',
+          available: true
+        }],
+        plan_states: {
+          [mission.id]: {
+            draft: null,
+            current_version: {
+              id: 'plan-1',
+              mission_id: mission.id,
+              version: 1,
+              advisor_runtime_id: 'codex-default',
+              status: 'published',
+              proposal,
+              published_at: '2026-07-27T00:00:00Z'
+            }
+          }
+        },
+        execution_states: {
+          [mission.id]: { tasks: [task], runs: [], interventions: [] }
+        }
+      }}
+      onExecutionStateGet={getExecutionState}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
+      onSettingsChange={vi.fn()}
+      onTaskRunStart={startTaskRun}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: /通过 MultiCA 交付/ }))
+  await user.click(screen.getByRole('button', { name: '开始执行' }))
+
+  expect(startTaskRun).toHaveBeenCalledWith(task.id, {
+    executor_type: 'multica_squad',
+    executor_id: 'squad-1'
+  })
+  expect(await screen.findByText('待验证')).toBeInTheDocument()
+  expect(screen.queryByText('已通过')).not.toBeInTheDocument()
+})
+
+test('用户可在设置中启用显式演示连接并刷新执行资源', async () => {
+  const user = userEvent.setup()
+  const updateSettings = vi.fn().mockResolvedValue(undefined)
+  const listResources = vi.fn().mockResolvedValue([{
+    id: 'mock-agent',
+    type: 'multica_agent',
+    display_name: '演示智能体',
+    available: true
+  }])
+  render(
+    <App
+      initialBootstrap={{
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default',
+          multica_mock_enabled: false
+        },
+        kernel: { status: 'running', launch_count: 1 },
+        missions: [],
+        runtime_profiles: [],
+        execution_resources: [],
+        plan_states: {},
+        execution_states: {}
+      }}
+      onExecutionResourcesGet={listResources}
+      onExecutionStateGet={vi.fn()}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
+      onSettingsChange={updateSettings}
+      onTaskRunStart={vi.fn()}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: '设置与集成' }))
+  await user.click(screen.getByRole('checkbox', { name: '启用演示连接' }))
+
+  expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+    multica_mock_enabled: true
+  }))
+  await waitFor(() => expect(listResources).toHaveBeenCalled())
+  expect(screen.getByText(/清晰标记、可重置/)).toBeInTheDocument()
 })
 
 test('用户在统一干预中心补充输入并恢复原会话', async () => {

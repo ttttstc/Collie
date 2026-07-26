@@ -136,6 +136,9 @@ Collie 的 Reconciler 将外部状态视为 Observation，而不是权威状态�
 - Collie 不全仓 Fork MultiCA，也不继承其 Issue、产品 UI 或完整 Runtime 产品主线。
 - 在商业授权允许的前提下，选择性复用 MultiCA 的单 Agent Backend、CLI 协议解析、Session 恢复、Workspace 和进程生命周期实现。复用范围需通过独立源码依赖分析确定。
 - MultiCA 作为外部 Runtime，通过 Adapter 接入 Agent、Squad 和执行状态。
+- 首版 MultiCA Adapter 固定兼容提交 `b0bae3f95ebe131079ae3f34e9cf39a62f69712e`：通过 Agent/Squad 列表发现执行资源，通过 `quick-create` 创建 Agent Task，通过 `task:*` WebSocket 事件观察实时进展，并以工作区 Agent Task 快照补偿断线和终态确认。
+- Collie 保存 MultiCA Agent Task 与其承载 Issue 的外部引用；补充输入使用承载 Issue 的 Comment 接口，取消使用 Agent Task 取消接口。MultiCA Issue、消息流和内部 Runtime 状态不进入 Collie 主导航。
+- MultiCA 服务地址、工作区标识和令牌环境变量名由桌面设置管理；令牌值只在运行时从环境读取，不写入 SQLite。测试或演示可显式启用隔离的演示连接，正式连接配置缺失时返回不可用，不静默回退。
 - 本地单 Agent CLI 通过 Collie Runtime Registry 选择性接入。Registry 借鉴 MultiCA Runtime Profile 的配置分层，但由 Collie 本地控制面独立拥有，不依赖 MultiCA Server。
 - Runtime Profile 将协议与实际命令解耦：`protocol_family` 决定使用 Claude 或 Codex 协议 Adapter，`command_name` 或本机 `path_override` 决定启动哪个 CLI，`fixed_args` 表示该 Runtime 的固定启动参数。
 - Agent、角色与 Task 的执行绑定保存 `runtime_id`、模型、推理强度、角色提示词和 Agent 级参数，不把这些配置混入 Runtime Profile。一个协议可以注册多个官方 CLI 或兼容包装 CLI。

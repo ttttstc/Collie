@@ -839,6 +839,29 @@ select:focus-visible {
   margin: 0;
 }
 
+.multica-actions {
+  align-items: end;
+}
+
+.multica-actions label {
+  flex: 1;
+}
+
+.multica-actions textarea,
+.settings-group input:not([type='checkbox']) {
+  width: 100%;
+  border: 1px solid #d6d3d1;
+  border-radius: 7px;
+  background: #fff;
+  padding: 9px 10px;
+  resize: vertical;
+}
+
+.multica-actions label .secondary-button {
+  justify-self: start;
+  margin-top: 4px;
+}
+
 .run-summary {
   display: grid;
   gap: 7px;
@@ -924,6 +947,41 @@ select:focus-visible {
 .settings-panel h2 {
   margin: 0;
   font-size: 20px;
+}
+
+.settings-group {
+  display: grid;
+  max-width: 520px;
+  gap: 14px;
+  border: 1px solid #e7e5e4;
+  border-radius: 8px;
+  margin-top: 22px;
+  padding: 16px;
+}
+
+.settings-group legend {
+  color: #292524;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.settings-group label:not(.checkbox-row) {
+  display: grid;
+  gap: 6px;
+}
+
+.settings-group .checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-hint {
+  color: #78716c;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 @media (max-width: 820px) {

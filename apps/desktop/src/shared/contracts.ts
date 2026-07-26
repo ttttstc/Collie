@@ -4,6 +4,10 @@ export interface SettingsSnapshot {
   language: Language
   stop_kernel_on_exit: boolean
   default_advisor_runtime_id: string
+  multica_base_url?: string
+  multica_workspace_slug?: string
+  multica_token_env?: string
+  multica_mock_enabled?: boolean
 }
 
 export interface Bootstrap {
@@ -14,6 +18,7 @@ export interface Bootstrap {
   }
   missions: MissionDraft[]
   runtime_profiles: RuntimeProfile[]
+  execution_resources?: ExecutionResource[]
   plan_states: Record<string, PlanState>
   execution_states: Record<string, ExecutionState>
 }
@@ -39,13 +44,20 @@ export interface MissionDraft {
 export interface RuntimeProfile {
   id: string
   display_name: string
-  protocol_family: 'claude' | 'codex'
+  protocol_family: 'claude' | 'codex' | 'multica'
   command_name: string
   path_override: string
   fixed_args: string[]
   enabled: boolean
   available: boolean
   diagnostic: string
+}
+
+export interface ExecutionResource {
+  id: string
+  type: 'multica_agent' | 'multica_squad'
+  display_name: string
+  available: boolean
 }
 
 export type PlanRole =
@@ -157,6 +169,10 @@ export interface RunRecord {
   mission_id: string
   task_id: string
   binding_id: string
+  executor_type?: 'local_cli' | 'multica_agent' | 'multica_squad'
+  executor_id?: string
+  external_task_id?: string
+  external_issue_id?: string
   attempt: number
   status: string
   progress_summary: string
@@ -188,7 +204,9 @@ export interface InterventionRecord {
 }
 
 export interface TaskRunInput {
-  runtime_id: string
+  executor_type?: 'local_cli' | 'multica_agent' | 'multica_squad'
+  executor_id?: string
+  runtime_id?: string
   model?: string
   thinking_level?: string
 }

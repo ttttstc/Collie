@@ -1,6 +1,7 @@
 import type {
   Bootstrap,
   ExecutionState,
+  ExecutionResource,
   MissionDraft,
   MissionDraftInput,
   PlanDraft,
@@ -24,7 +25,9 @@ declare global {
       confirmPlan(missionID: string): Promise<PlanVersion>
       startTaskRun(taskID: string, input: TaskRunInput): Promise<RunRecord>
       getExecutionState(missionID: string): Promise<ExecutionState>
+      listExecutionResources(): Promise<ExecutionResource[]>
       cancelRun(runID: string): Promise<void>
+      supplementRun(runID: string, content: string): Promise<void>
       recoverRun(runID: string, input: RunRecoveryInput): Promise<RunRecord>
     }
   }

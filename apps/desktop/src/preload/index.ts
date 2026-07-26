@@ -26,7 +26,10 @@ contextBridge.exposeInMainWorld('collie', {
     ipcRenderer.invoke('kernel:start-task-run', taskID, input),
   getExecutionState: (missionID: string) =>
     ipcRenderer.invoke('kernel:get-execution-state', missionID),
+  listExecutionResources: () => ipcRenderer.invoke('kernel:list-execution-resources'),
   cancelRun: (runID: string) => ipcRenderer.invoke('kernel:cancel-run', runID),
+  supplementRun: (runID: string, content: string) =>
+    ipcRenderer.invoke('kernel:supplement-run', runID, content),
   recoverRun: (runID: string, input: RunRecoveryInput) =>
     ipcRenderer.invoke('kernel:recover-run', runID, input)
 })

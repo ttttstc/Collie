@@ -32,11 +32,13 @@ func main() {
 	workspaceRoot := filepath.Join(filepath.Dir(*dataPath), "workspaces")
 	advisor := kernel.NewLocalCLIAdvisor(store, workspaceRoot, nil)
 	taskExecutor := kernel.NewLocalCLITaskExecutor(store, nil)
+	multiCA := kernel.NewMultiCAClient(nil)
 	kernelServer := kernel.NewServer(
 		store,
 		kernel.WithShutdown(stop),
 		kernel.WithAdvisorGenerator(advisor),
 		kernel.WithTaskExecutor(taskExecutor, workspaceRoot),
+		kernel.WithMultiCAProvider(multiCA),
 	)
 	server.Handler = kernelServer.Handler()
 
