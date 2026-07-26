@@ -46,6 +46,11 @@ func main() {
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
+	go func() {
+		if err := kernel.RunReconciler(ctx, store, 30*time.Second, 10*time.Minute); err != nil {
+			log.Printf("Reconciler stopped: %v", err)
+		}
+	}()
 
 	log.Printf("Collie Kernel listening on %s", *listen)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {

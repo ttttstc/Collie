@@ -9,6 +9,7 @@ import type {
   PlanProposal,
   PlanVersion,
   RunRecord,
+  RunRecoveryInput,
   SettingsSnapshot,
   TaskRunInput
 } from '../shared/contracts'
@@ -104,6 +105,20 @@ export class KernelClient {
     return this.request<ExecutionState>(
       `/api/missions/${encodeURIComponent(missionID)}/execution-state`
     )
+  }
+
+  async cancelRun(runID: string): Promise<void> {
+    await this.request(`/api/runs/${encodeURIComponent(runID)}/cancel`, {
+      method: 'POST'
+    })
+  }
+
+  async recoverRun(runID: string, input: RunRecoveryInput): Promise<RunRecord> {
+    return this.request<RunRecord>(`/api/runs/${encodeURIComponent(runID)}/recover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    })
   }
 
   async stopIfConfigured(): Promise<void> {

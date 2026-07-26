@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // Health is the Kernel liveness response.
@@ -39,6 +40,8 @@ type Server struct {
 	advisor       AdvisorGenerator
 	taskExecutor  TaskExecutor
 	workspaceRoot string
+	runMu         sync.Mutex
+	runCancels    map[string]context.CancelFunc
 }
 
 // Option configures a Server.
@@ -68,7 +71,10 @@ func WithTaskExecutor(executor TaskExecutor, workspaceRoot string) Option {
 
 // NewServer creates the local Kernel HTTP server.
 func NewServer(store *Store, options ...Option) *Server {
-	server := &Server{store: store}
+	server := &Server{
+		store:      store,
+		runCancels: make(map[string]context.CancelFunc),
+	}
 	for _, option := range options {
 		option(server)
 	}
@@ -98,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	)
 	mux.HandleFunc("GET /api/missions/{missionID}/plan-state", s.getPlanState)
 	mux.HandleFunc("POST /api/tasks/{taskID}/runs", s.startTaskRun)
+	mux.HandleFunc("POST /api/runs/{runID}/cancel", s.cancelRun)
+	mux.HandleFunc("POST /api/runs/{runID}/recover", s.recoverRun)
 	mux.HandleFunc(
 		"GET /api/missions/{missionID}/execution-state",
 		s.getExecutionState,
@@ -462,7 +470,13 @@ func (s *Server) startTaskRun(writer http.ResponseWriter, request *http.Request)
 		writeError(writer, err)
 		return
 	}
-	run, err := s.store.StartRun(task, input.RuntimeID, workspace)
+	run, err := s.store.StartRunWithOptions(
+		task,
+		input.RuntimeID,
+		workspace,
+		input.Model,
+		input.ThinkingLevel,
+	)
 	if errors.Is(err, ErrTaskNotReady) {
 		writeJSON(writer, http.StatusConflict, map[string]string{"error": "task is not ready"})
 		return
@@ -481,17 +495,129 @@ func (s *Server) startTaskRun(writer http.ResponseWriter, request *http.Request)
 		Prompt:        prompt,
 		Workspace:     workspace,
 	}
+	s.launchRun(run, executionRequest)
+	writeJSON(writer, http.StatusAccepted, run)
+}
+
+func (s *Server) recoverRun(writer http.ResponseWriter, request *http.Request) {
+	if s.taskExecutor == nil {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "task executor is not configured"})
+		return
+	}
+	var input struct {
+		Mode      string `json:"mode"`
+		UserInput string `json:"user_input"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil ||
+		(input.Mode != "resume" && input.Mode != "new") {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "recovery mode is invalid"})
+		return
+	}
+	run, recovery, err := s.store.StartRecoveryRun(
+		request.PathValue("runID"),
+		input.Mode == "resume",
+	)
+	if errors.Is(err, ErrTaskNotReady) {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": "run cannot be recovered"})
+		return
+	}
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	s.runMu.Lock()
+	cancelPrior := s.runCancels[request.PathValue("runID")]
+	s.runMu.Unlock()
+	if cancelPrior != nil {
+		cancelPrior()
+	}
+	task, err := s.store.GetTask(run.TaskID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	mission, err := s.store.GetMissionDraft(run.MissionID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	planState, err := s.store.GetPlanState(run.MissionID)
+	if err != nil || planState.CurrentVersion == nil {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": "published plan is required"})
+		return
+	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	prompt, err := PackageTaskPrompt(PromptContext{
+		Mission: mission, Plan: *planState.CurrentVersion, Task: task,
+		Language: settings.Language,
+	})
+	if err != nil {
+		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	if input.UserInput != "" {
+		prompt += "\n\n用户补充输入：\n" + input.UserInput
+	}
+	s.launchRun(run, TaskExecutionRequest{
+		Mission:         mission,
+		Plan:            *planState.CurrentVersion,
+		Task:            task,
+		RuntimeID:       recovery.RuntimeID,
+		Model:           recovery.Model,
+		ThinkingLevel:   recovery.ThinkingLevel,
+		Prompt:          prompt,
+		Workspace:       recovery.Workspace,
+		ResumeSessionID: recovery.ResumeSessionID,
+	})
+	writeJSON(writer, http.StatusAccepted, run)
+}
+
+func (s *Server) cancelRun(writer http.ResponseWriter, request *http.Request) {
+	runID := request.PathValue("runID")
+	if err := s.store.CancelRun(runID); err != nil {
+		writeError(writer, err)
+		return
+	}
+	s.runMu.Lock()
+	cancel := s.runCancels[runID]
+	s.runMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	writeJSON(writer, http.StatusAccepted, map[string]string{"status": "cancelled"})
+}
+
+func (s *Server) launchRun(run RunRecord, executionRequest TaskExecutionRequest) {
+	executionContext, cancel := context.WithCancel(context.Background())
+	s.runMu.Lock()
+	s.runCancels[run.ID] = cancel
+	s.runMu.Unlock()
 	go func() {
+		defer func() {
+			cancel()
+			s.runMu.Lock()
+			delete(s.runCancels, run.ID)
+			s.runMu.Unlock()
+		}()
 		result, executeErr := s.taskExecutor.Execute(
-			context.Background(),
+			executionContext,
 			executionRequest,
 			func(observation RunObservation) {
 				_ = s.store.RecordRunObservation(run.ID, observation)
 			},
 		)
+		if errors.Is(executeErr, context.Canceled) {
+			result.Status = "cancelled"
+			executeErr = nil
+		}
 		_ = s.store.FinishRun(run, result, executeErr)
 	}()
-	writeJSON(writer, http.StatusAccepted, run)
 }
 
 func (s *Server) getExecutionState(writer http.ResponseWriter, request *http.Request) {

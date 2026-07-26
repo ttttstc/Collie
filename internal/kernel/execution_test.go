@@ -302,7 +302,9 @@ func TestSuccessfulCLIWithoutStructuredReportLeavesTaskEvidenceInsufficient(t *t
 	}
 	if state.Runs[0].Status != "succeeded" ||
 		state.Runs[0].Report != nil ||
-		state.Tasks[0].Status != "evidence_insufficient" {
+		state.Tasks[0].Status != "evidence_insufficient" ||
+		len(state.Interventions) != 1 ||
+		state.Interventions[0].Kind != "report_missing" {
 		t.Fatalf("missing report was treated as completion: %#v", state)
 	}
 }
@@ -424,5 +426,149 @@ func TestTaskIdentityIsUniqueAcrossMissions(t *testing.T) {
 	}
 	if taskIDs[0] == taskIDs[1] {
 		t.Fatalf("materialized Task IDs collided: %q", taskIDs[0])
+	}
+}
+
+func TestRecoveryAPIResumesSessionWithUserInput(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "collie.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+	mission, task := createRunnableTask(t, store, "恢复 API")
+	first, err := store.StartRunWithOptions(
+		task,
+		"claude-default",
+		t.TempDir(),
+		"sonnet",
+		"high",
+	)
+	if err != nil {
+		t.Fatalf("start first run: %v", err)
+	}
+	if err := store.FinishRun(first, TaskExecutionResult{
+		Status:    "failed",
+		SessionID: "session-to-resume",
+		Error:     "需要补充输入",
+	}, nil); err != nil {
+		t.Fatalf("finish first run: %v", err)
+	}
+	captured := make(chan TaskExecutionRequest, 1)
+	executor := TaskExecutorFunc(func(
+		_ context.Context,
+		request TaskExecutionRequest,
+		_ func(RunObservation),
+	) (TaskExecutionResult, error) {
+		captured <- request
+		return TaskExecutionResult{
+			Status: "completed", RawReport: validExecutionReport(),
+		}, nil
+	})
+	server := httptest.NewServer(
+		NewServer(store, WithTaskExecutor(executor, t.TempDir())).Handler(),
+	)
+	defer server.Close()
+	response, err := http.Post(
+		server.URL+"/api/runs/"+first.ID+"/recover",
+		"application/json",
+		bytes.NewBufferString(`{"mode":"resume","user_input":"目标平台是 Windows"}`),
+	)
+	if err != nil {
+		t.Fatalf("recover run: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusAccepted {
+		t.Fatalf("recover status = %d", response.StatusCode)
+	}
+	select {
+	case request := <-captured:
+		if request.ResumeSessionID != "session-to-resume" ||
+			request.Model != "sonnet" ||
+			request.ThinkingLevel != "high" ||
+			!strings.Contains(request.Prompt, "目标平台是 Windows") {
+			t.Fatalf("recovery request = %#v", request)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("recovery executor was not called")
+	}
+	state := waitForRunStatus(t, store, mission.ID, "succeeded")
+	if len(state.Runs) != 2 || state.Runs[0].Status != "failed" {
+		t.Fatalf("recovery history = %#v", state)
+	}
+}
+
+func TestCancelAPIStopsActiveExecutor(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "collie.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+	mission, _ := createRunnableTask(t, store, "取消 API")
+	executor := TaskExecutorFunc(func(
+		ctx context.Context,
+		_ TaskExecutionRequest,
+		_ func(RunObservation),
+	) (TaskExecutionResult, error) {
+		<-ctx.Done()
+		return TaskExecutionResult{}, ctx.Err()
+	})
+	server := httptest.NewServer(
+		NewServer(store, WithTaskExecutor(executor, t.TempDir())).Handler(),
+	)
+	defer server.Close()
+	state, err := store.GetExecutionState(mission.ID)
+	if err != nil {
+		t.Fatalf("get task: %v", err)
+	}
+	startResponse, err := http.Post(
+		server.URL+"/api/tasks/"+state.Tasks[0].ID+"/runs",
+		"application/json",
+		bytes.NewBufferString(`{"runtime_id":"codex-default"}`),
+	)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	var run RunRecord
+	if err := json.NewDecoder(startResponse.Body).Decode(&run); err != nil {
+		t.Fatalf("decode run: %v", err)
+	}
+	startResponse.Body.Close()
+	cancelResponse, err := http.Post(
+		server.URL+"/api/runs/"+run.ID+"/cancel",
+		"application/json",
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("cancel run: %v", err)
+	}
+	cancelResponse.Body.Close()
+	cancelled := waitForRunStatus(t, store, mission.ID, "cancelled")
+	if cancelled.Tasks[0].Status != "cancelled" {
+		t.Fatalf("cancelled state = %#v", cancelled)
+	}
+}
+
+func waitForRunStatus(
+	t *testing.T,
+	store *Store,
+	missionID string,
+	status string,
+) ExecutionState {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		state, err := store.GetExecutionState(missionID)
+		if err != nil {
+			t.Fatalf("get execution state: %v", err)
+		}
+		for _, run := range state.Runs {
+			if run.Status == status {
+				return state
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not reach %s: %#v", status, state)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

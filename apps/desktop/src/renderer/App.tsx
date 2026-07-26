@@ -26,6 +26,7 @@ import type {
   PlanRole,
   PlanState,
   PlanVersion,
+  RunRecoveryInput,
   RuntimeProfile,
   RunRecord,
   SettingsSnapshot,
@@ -42,6 +43,7 @@ export type {
   PlanProposal,
   PlanState,
   PlanVersion,
+  RunRecoveryInput,
   RuntimeProfile,
   RunRecord,
   SettingsSnapshot,
@@ -57,6 +59,8 @@ interface AppProps {
   onPlanConfirm: (missionID: string) => Promise<PlanVersion>
   onTaskRunStart: (taskID: string, input: TaskRunInput) => Promise<RunRecord>
   onExecutionStateGet: (missionID: string) => Promise<ExecutionState>
+  onRunCancel: (runID: string) => Promise<void>
+  onRunRecover: (runID: string, input: RunRecoveryInput) => Promise<RunRecord>
   onSettingsChange: (settings: SettingsSnapshot) => void | Promise<void>
 }
 
@@ -132,6 +136,23 @@ const messages = {
     progress: '执行进展',
     currentActivity: '当前活动',
     executionReport: '执行报告',
+    interventionHeading: '需要你处理',
+    noInterventions: '当前没有待处理事项。',
+    userInput: '补充输入',
+    userInputHint: '补充执行所需信息',
+    resumeSession: '恢复原会话',
+    startNewRun: '启动新运行',
+    cancelRun: '取消执行',
+    interventionFailed: '干预操作失败，请重试。',
+    interventionKinds: {
+      input_required: '执行需要输入',
+      run_blocked: '执行被阻塞',
+      run_failed: '执行失败',
+      run_stalled: '执行停滞',
+      run_incomplete: '执行未完整完成',
+      report_missing: '缺少结构化报告',
+      status_unknown: '执行状态未知'
+    },
     taskStatuses: {
       ready: '可执行',
       waiting_dependency: '等待依赖',
@@ -139,6 +160,11 @@ const messages = {
       verifying: '待验证',
       evidence_insufficient: '证据不足',
       failed: '执行失败',
+      cancelled: '已取消',
+      unknown: '状态未知',
+      blocked: '已阻塞',
+      waiting_input: '等待输入',
+      needs_attention: '需要处理',
       passed: '已通过'
     },
     roles: {
@@ -220,6 +246,23 @@ const messages = {
     progress: 'Progress',
     currentActivity: 'Current activity',
     executionReport: 'Execution report',
+    interventionHeading: 'Needs attention',
+    noInterventions: 'No pending interventions.',
+    userInput: 'Additional input',
+    userInputHint: 'Add information required by the executor',
+    resumeSession: 'Resume session',
+    startNewRun: 'Start new run',
+    cancelRun: 'Cancel execution',
+    interventionFailed: 'Intervention failed. Try again.',
+    interventionKinds: {
+      input_required: 'Input required',
+      run_blocked: 'Execution blocked',
+      run_failed: 'Execution failed',
+      run_stalled: 'Execution stalled',
+      run_incomplete: 'Execution incomplete',
+      report_missing: 'Structured report missing',
+      status_unknown: 'Execution status unknown'
+    },
     taskStatuses: {
       ready: 'Ready',
       waiting_dependency: 'Waiting for dependency',
@@ -227,6 +270,11 @@ const messages = {
       verifying: 'Awaiting verification',
       evidence_insufficient: 'Evidence insufficient',
       failed: 'Execution failed',
+      cancelled: 'Cancelled',
+      unknown: 'Status unknown',
+      blocked: 'Blocked',
+      waiting_input: 'Waiting for input',
+      needs_attention: 'Needs attention',
       passed: 'Passed'
     },
     roles: {
@@ -240,7 +288,7 @@ const messages = {
 } as const
 
 const navIcons = [Inbox, Target, ListTree, Blocks, Settings]
-type View = 'missions' | 'form' | 'detail' | 'settings'
+type View = 'missions' | 'form' | 'detail' | 'interventions' | 'settings'
 type Copy = (typeof messages)[Language]
 
 export function App({
@@ -251,6 +299,8 @@ export function App({
   onPlanConfirm,
   onPlanGenerate,
   onPlanUpdate,
+  onRunCancel,
+  onRunRecover,
   onTaskRunStart,
   onSettingsChange
 }: AppProps): React.JSX.Element {
@@ -263,6 +313,11 @@ export function App({
   const [selectedMission, setSelectedMission] = useState<MissionDraft | null>(null)
   const [view, setView] = useState<View>('missions')
   const copy = messages[settings.language]
+  const openInterventionCount = Object.values(executionStates).reduce(
+    (count, state) =>
+      count + state.interventions.filter((item) => item.status === 'open').length,
+    0
+  )
 
   const saveSettings = (next: SettingsSnapshot): void => {
     setSettings(next)
@@ -370,17 +425,41 @@ export function App({
     input: TaskRunInput
   ): Promise<void> => {
     await onTaskRunStart(taskID, input)
+    await waitForRun(missionID, taskID)
+  }
+
+  const waitForRun = async (missionID: string, taskID: string): Promise<void> => {
     for (let attempt = 0; attempt < 7_200; attempt += 1) {
       const executionState = await onExecutionStateGet(missionID)
       setExecutionStates((current) => ({ ...current, [missionID]: executionState }))
       const run = [...executionState.runs]
         .reverse()
         .find((item) => item.task_id === taskID)
-      if (run && (run.status === 'succeeded' || run.status === 'failed')) {
+      if (
+        run &&
+        ['succeeded', 'failed', 'cancelled', 'blocked', 'unknown', 'waiting_input']
+          .includes(run.status)
+      ) {
         return
       }
       await new Promise((resolve) => setTimeout(resolve, 1_000))
     }
+  }
+
+  const recoverRun = async (
+    missionID: string,
+    taskID: string,
+    runID: string,
+    input: RunRecoveryInput
+  ): Promise<void> => {
+    await onRunRecover(runID, input)
+    await waitForRun(missionID, taskID)
+  }
+
+  const cancelRun = async (missionID: string, runID: string): Promise<void> => {
+    await onRunCancel(runID)
+    const state = await onExecutionStateGet(missionID)
+    setExecutionStates((current) => ({ ...current, [missionID]: state }))
   }
 
   return (
@@ -402,14 +481,20 @@ export function App({
             return (
               <button
                 className={
-                  (index === 1 && view !== 'settings') ||
+                  (index === 0 && view === 'interventions') ||
+                  (index === 1 &&
+                    view !== 'settings' &&
+                    view !== 'interventions') ||
                   (index === 4 && view === 'settings')
                     ? 'nav-item active'
                     : 'nav-item'
                 }
                 key={label}
                 onClick={() => {
-                  if (index === 1 || index === 2) {
+                  if (index === 0) {
+                    setSelectedMission(null)
+                    setView('interventions')
+                  } else if (index === 1 || index === 2) {
                     setSelectedMission(null)
                     setView('missions')
                   } else if (index === 4) {
@@ -421,7 +506,9 @@ export function App({
               >
                 <Icon aria-hidden="true" size={17} />
                 <span>{label}</span>
-                {index === 0 && <span className="count">0</span>}
+                {index === 0 && (
+                  <span className="count">{openInterventionCount}</span>
+                )}
               </button>
             )
           })}
@@ -483,7 +570,7 @@ export function App({
           </div>
 
           <div className="metric-grid">
-            <MetricCard label={copy.attention} value="0" />
+            <MetricCard label={copy.attention} value={String(openInterventionCount)} />
             <MetricCard label={copy.active} value="0" />
             <MetricCard label={copy.gates} value="0" />
           </div>
@@ -568,6 +655,16 @@ export function App({
           />
         )}
 
+        {view === 'interventions' && (
+          <InterventionCenter
+            copy={copy}
+            executionStates={executionStates}
+            missions={missions}
+            onCancel={cancelRun}
+            onRecover={recoverRun}
+          />
+        )}
+
         {view === 'detail' && selectedMission && (
           <MissionOverview
             copy={copy}
@@ -589,7 +686,11 @@ export function App({
             }
             runtimeProfiles={initialBootstrap.runtime_profiles}
             executionState={
-              executionStates[selectedMission.id] ?? { tasks: [], runs: [] }
+              executionStates[selectedMission.id] ?? {
+                tasks: [],
+                runs: [],
+                interventions: []
+              }
             }
             onStartTaskRun={startTaskRun}
           />
@@ -605,6 +706,173 @@ export function App({
         )}
       </main>
     </div>
+  )
+}
+
+function InterventionCenter({
+  copy,
+  executionStates,
+  missions,
+  onCancel,
+  onRecover
+}: {
+  copy: Copy
+  executionStates: Record<string, ExecutionState>
+  missions: MissionDraft[]
+  onCancel: (missionID: string, runID: string) => Promise<void>
+  onRecover: (
+    missionID: string,
+    taskID: string,
+    runID: string,
+    input: RunRecoveryInput
+  ) => Promise<void>
+}): React.JSX.Element {
+  const openItems = Object.values(executionStates).flatMap((state) =>
+    state.interventions
+      .filter((item) => item.status === 'open')
+      .map((item) => ({ item, state }))
+  )
+  return (
+    <section className="panel intervention-center">
+      <div className="panel-title">
+        <h2>{copy.interventionHeading}</h2>
+        <span className="count">{openItems.length}</span>
+      </div>
+      {openItems.length === 0 ? (
+        <div className="activity-empty">{copy.noInterventions}</div>
+      ) : (
+        <div className="intervention-list">
+          {openItems.map(({ item, state }) => (
+            <InterventionCard
+              copy={copy}
+              intervention={item}
+              key={item.id}
+              mission={missions.find((mission) => mission.id === item.mission_id)}
+              onCancel={onCancel}
+              onRecover={onRecover}
+              run={state.runs.find((run) => run.id === item.run_id)}
+              task={state.tasks.find((task) => task.id === item.task_id)}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function InterventionCard({
+  copy,
+  intervention,
+  mission,
+  onCancel,
+  onRecover,
+  run,
+  task
+}: {
+  copy: Copy
+  intervention: ExecutionState['interventions'][number]
+  mission?: MissionDraft
+  onCancel: (missionID: string, runID: string) => Promise<void>
+  onRecover: (
+    missionID: string,
+    taskID: string,
+    runID: string,
+    input: RunRecoveryInput
+  ) => Promise<void>
+  run?: RunRecord
+  task?: ExecutionState['tasks'][number]
+}): React.JSX.Element {
+  const [userInput, setUserInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const kind =
+    copy.interventionKinds[
+      intervention.kind as keyof typeof copy.interventionKinds
+    ] ?? copy.interventionHeading
+  const act = async (action: () => Promise<void>): Promise<void> => {
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+    } catch {
+      setError(copy.interventionFailed)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <article className="intervention-card">
+      <div className="task-card-heading">
+        <div>
+          <strong>{kind}</strong>
+          <span>{mission?.title} · {task?.title}</span>
+        </div>
+        <span className="task-status task-status-needs_attention">
+          {copy.taskStatuses.needs_attention}
+        </span>
+      </div>
+      <p>{intervention.detail}</p>
+      {run?.error && run.error !== intervention.detail && (
+        <p className="intervention-error-detail">{run.error}</p>
+      )}
+      <label>
+        <span>{copy.userInput}</span>
+        <textarea
+          aria-label={`${task?.title ?? copy.interventionHeading} · ${copy.userInput}`}
+          onChange={(event) => setUserInput(event.target.value)}
+          placeholder={copy.userInputHint}
+          rows={2}
+          value={userInput}
+        />
+      </label>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="intervention-actions">
+        <button
+          className="secondary-button"
+          disabled={busy || !run?.session_id}
+          onClick={() =>
+            void act(() =>
+              onRecover(intervention.mission_id, intervention.task_id, intervention.run_id, {
+                mode: 'resume',
+                user_input: userInput
+              })
+            )
+          }
+          type="button"
+        >
+          {copy.resumeSession}
+        </button>
+        <button
+          className="secondary-button"
+          disabled={busy}
+          onClick={() =>
+            void act(() =>
+              onRecover(intervention.mission_id, intervention.task_id, intervention.run_id, {
+                mode: 'new',
+                user_input: userInput
+              })
+            )
+          }
+          type="button"
+        >
+          {copy.startNewRun}
+        </button>
+        {run &&
+          ['submitted', 'running', 'waiting_input', 'blocked', 'unknown']
+            .includes(run.status) && (
+            <button
+              className="text-button danger-button"
+              disabled={busy}
+              onClick={() =>
+                void act(() => onCancel(intervention.mission_id, intervention.run_id))
+              }
+              type="button"
+            >
+              {copy.cancelRun}
+            </button>
+          )}
+      </div>
+    </article>
   )
 }
 

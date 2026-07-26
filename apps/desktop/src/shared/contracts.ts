@@ -172,12 +172,30 @@ export interface RunRecord {
 export interface ExecutionState {
   tasks: TaskRecord[]
   runs: RunRecord[]
+  interventions: InterventionRecord[]
+}
+
+export interface InterventionRecord {
+  id: string
+  mission_id: string
+  task_id: string
+  run_id: string
+  kind: string
+  status: 'open' | 'resolved'
+  detail: string
+  created_at: string
+  resolved_at?: string
 }
 
 export interface TaskRunInput {
   runtime_id: string
   model?: string
   thinking_level?: string
+}
+
+export interface RunRecoveryInput {
+  mode: 'resume' | 'new'
+  user_input: string
 }
 
 export interface MissionDraftInput {

@@ -29,6 +29,8 @@ test('用户查看中文控制台并切换到英文', async () => {
       onMissionCreate={vi.fn()}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
       onExecutionStateGet={vi.fn()}
       onPlanGenerate={vi.fn()}
       onPlanUpdate={vi.fn()}
@@ -105,6 +107,8 @@ test('用户创建 Mission 草稿并在概览查看完整内容', async () => {
       onMissionCreate={createMission}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
       onExecutionStateGet={vi.fn()}
       onPlanGenerate={vi.fn()}
       onPlanUpdate={vi.fn()}
@@ -175,6 +179,8 @@ test('用户从目标列表编辑 Mission 草稿', async () => {
       onMissionCreate={vi.fn()}
       onMissionUpdate={updateMission}
       onPlanConfirm={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
       onExecutionStateGet={vi.fn()}
       onPlanGenerate={vi.fn()}
       onPlanUpdate={vi.fn()}
@@ -309,7 +315,13 @@ test('用户选择参谋 Runtime 生成并审阅初始计划', async () => {
       onMissionCreate={vi.fn()}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={confirmPlan}
-      onExecutionStateGet={vi.fn().mockResolvedValue({ tasks: [], runs: [] })}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
+      onExecutionStateGet={vi.fn().mockResolvedValue({
+        tasks: [],
+        runs: [],
+        interventions: []
+      })}
       onPlanGenerate={generatePlan}
       onPlanUpdate={updatePlan}
       onTaskRunStart={vi.fn()}
@@ -383,6 +395,8 @@ test('用户配置默认参谋 Runtime', async () => {
       onMissionCreate={vi.fn()}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
       onExecutionStateGet={vi.fn()}
       onPlanGenerate={vi.fn()}
       onPlanUpdate={vi.fn()}
@@ -499,7 +513,8 @@ test('用户用单 Agent CLI 执行 Task 并停在待验证状态', async () => 
         next_steps: ['等待控制面验证'],
         handoff_summary: '请验证测试结果'
       }
-    }]
+    }],
+    interventions: []
   })
   startTaskRun.mockClear()
 
@@ -539,13 +554,15 @@ test('用户用单 Agent CLI 执行 Task 并停在待验证状态', async () => 
           }
         },
         execution_states: {
-          [mission.id]: { tasks: [readyTask], runs: [] }
+          [mission.id]: { tasks: [readyTask], runs: [], interventions: [] }
         }
       }}
       onExecutionStateGet={getExecutionState}
       onMissionCreate={vi.fn()}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
       onPlanGenerate={vi.fn()}
       onPlanUpdate={vi.fn()}
       onSettingsChange={vi.fn()}
@@ -562,4 +579,125 @@ test('用户用单 Agent CLI 执行 Task 并停在待验证状态', async () => 
   expect(await screen.findByText('待验证')).toBeInTheDocument()
   expect(screen.getByText('执行链路已完成并通过目标测试')).toBeInTheDocument()
   expect(screen.queryByText('已通过')).not.toBeInTheDocument()
+})
+
+test('用户在统一干预中心补充输入并恢复原会话', async () => {
+  const user = userEvent.setup()
+  const mission = {
+    id: 'mission-intervention',
+    title: '恢复受阻任务',
+    objective: '完成执行恢复',
+    scope: '本地任务',
+    constraints: [],
+    completion_requirements: [{ id: 'requirement-1', description: '恢复成功' }],
+    status: 'planned' as const,
+    created_at: '2026-07-27T00:00:00Z',
+    updated_at: '2026-07-27T00:00:00Z'
+  }
+  const task = {
+    id: 'plan-1__task-1',
+    mission_id: mission.id,
+    plan_id: 'plan-1',
+    plan_version: 1,
+    stage_id: 'stage-1',
+    title: '修复构建',
+    objective: '解决构建失败',
+    role: 'implementation' as const,
+    depends_on: [],
+    status: 'needs_attention',
+    revision: 1
+  }
+  const failedRun = {
+    id: 'run-1',
+    mission_id: mission.id,
+    task_id: task.id,
+    binding_id: 'binding-1',
+    attempt: 1,
+    status: 'failed',
+    progress_summary: '构建失败',
+    current_activity: '',
+    last_activity_at: '2026-07-27T00:01:00Z',
+    session_id: 'session-1',
+    report: null,
+    error: '缺少目标平台',
+    started_at: '2026-07-27T00:00:00Z'
+  }
+  const intervention = {
+    id: 'intervention-1',
+    mission_id: mission.id,
+    task_id: task.id,
+    run_id: failedRun.id,
+    kind: 'run_failed',
+    status: 'open' as const,
+    detail: '缺少目标平台',
+    created_at: '2026-07-27T00:01:00Z'
+  }
+  const recoverRun = vi.fn().mockResolvedValue({
+    ...failedRun,
+    id: 'run-2',
+    attempt: 2,
+    status: 'submitted'
+  })
+  const getExecutionState = vi.fn().mockResolvedValue({
+    tasks: [{ ...task, status: 'verifying' }],
+    runs: [
+      failedRun,
+      {
+        ...failedRun,
+        id: 'run-2',
+        attempt: 2,
+        status: 'succeeded',
+        error: '',
+        progress_summary: '恢复完成'
+      }
+    ],
+    interventions: [{ ...intervention, status: 'resolved' }]
+  })
+
+  render(
+    <App
+      initialBootstrap={{
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
+        kernel: { status: 'running', launch_count: 1 },
+        missions: [mission],
+        runtime_profiles: [],
+        plan_states: {},
+        execution_states: {
+          [mission.id]: {
+            tasks: [task],
+            runs: [failedRun],
+            interventions: [intervention]
+          }
+        }
+      }}
+      onExecutionStateGet={getExecutionState}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={recoverRun}
+      onSettingsChange={vi.fn()}
+      onTaskRunStart={vi.fn()}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: /需要你处理/ }))
+  expect(screen.getByText('执行失败')).toBeInTheDocument()
+  await user.type(
+    screen.getByRole('textbox', { name: '修复构建 · 补充输入' }),
+    '目标平台是 Windows'
+  )
+  await user.click(screen.getByRole('button', { name: '恢复原会话' }))
+
+  expect(recoverRun).toHaveBeenCalledWith('run-1', {
+    mode: 'resume',
+    user_input: '目标平台是 Windows'
+  })
+  expect(await screen.findByText('当前没有待处理事项。')).toBeInTheDocument()
 })

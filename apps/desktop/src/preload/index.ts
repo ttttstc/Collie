@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   MissionDraftInput,
   PlanProposal,
+  RunRecoveryInput,
   SettingsSnapshot,
   TaskRunInput
 } from '../shared/contracts'
@@ -24,5 +25,8 @@ contextBridge.exposeInMainWorld('collie', {
   startTaskRun: (taskID: string, input: TaskRunInput) =>
     ipcRenderer.invoke('kernel:start-task-run', taskID, input),
   getExecutionState: (missionID: string) =>
-    ipcRenderer.invoke('kernel:get-execution-state', missionID)
+    ipcRenderer.invoke('kernel:get-execution-state', missionID),
+  cancelRun: (runID: string) => ipcRenderer.invoke('kernel:cancel-run', runID),
+  recoverRun: (runID: string, input: RunRecoveryInput) =>
+    ipcRenderer.invoke('kernel:recover-run', runID, input)
 })

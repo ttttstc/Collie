@@ -52,6 +52,7 @@ type RunObservation struct {
 	Status          string
 	ProgressSummary string
 	CurrentActivity string
+	SessionID       string
 }
 
 // TaskExecutionRequest is the complete handoff to a direct CLI executor.
@@ -114,10 +115,33 @@ type RunRecord struct {
 	FinishedAt      string           `json:"finished_at,omitempty"`
 }
 
+// InterventionRecord is one explicit item requiring user attention.
+type InterventionRecord struct {
+	ID         string `json:"id"`
+	MissionID  string `json:"mission_id"`
+	TaskID     string `json:"task_id"`
+	RunID      string `json:"run_id"`
+	Kind       string `json:"kind"`
+	Status     string `json:"status"`
+	Detail     string `json:"detail"`
+	CreatedAt  string `json:"created_at"`
+	ResolvedAt string `json:"resolved_at,omitempty"`
+}
+
+// RecoveryRunContext contains inherited executor state for a new Run attempt.
+type RecoveryRunContext struct {
+	RuntimeID       string
+	Workspace       string
+	Model           string
+	ThinkingLevel   string
+	ResumeSessionID string
+}
+
 // ExecutionState is the desktop projection for Tasks and Runs.
 type ExecutionState struct {
-	Tasks []TaskRecord `json:"tasks"`
-	Runs  []RunRecord  `json:"runs"`
+	Tasks         []TaskRecord         `json:"tasks"`
+	Runs          []RunRecord          `json:"runs"`
+	Interventions []InterventionRecord `json:"interventions"`
 }
 
 // ErrTaskNotReady prevents duplicate or dependency-violating execution.
@@ -187,6 +211,17 @@ func (s *Store) StartRun(
 	runtimeID string,
 	workspace string,
 ) (RunRecord, error) {
+	return s.StartRunWithOptions(task, runtimeID, workspace, "", "")
+}
+
+// StartRunWithOptions persists Task-level executor settings with its binding.
+func (s *Store) StartRunWithOptions(
+	task TaskRecord,
+	runtimeID string,
+	workspace string,
+	model string,
+	thinkingLevel string,
+) (RunRecord, error) {
 	runID, err := newID("run")
 	if err != nil {
 		return RunRecord{}, err
@@ -225,12 +260,15 @@ func (s *Store) StartRun(
 	}
 	if _, err := transaction.Exec(
 		`INSERT INTO execution_bindings
-		 (id, task_id, executor_type, runtime_id, workspace, created_at)
-		 VALUES (?, ?, 'local_cli', ?, ?, ?)`,
+		 (id, task_id, executor_type, runtime_id, workspace, model,
+		  thinking_level, created_at)
+		 VALUES (?, ?, 'local_cli', ?, ?, ?, ?, ?)`,
 		bindingID,
 		task.ID,
 		runtimeID,
 		workspace,
+		model,
+		thinkingLevel,
 		now,
 	); err != nil {
 		return RunRecord{}, fmt.Errorf("create execution binding: %w", err)
@@ -266,21 +304,310 @@ func (s *Store) StartRun(
 	return run, nil
 }
 
-// RecordRunObservation saves the last provider-neutral progress snapshot.
-func (s *Store) RecordRunObservation(runID string, observation RunObservation) error {
+// StartRecoveryRun creates a new attempt without rewriting prior Run history.
+func (s *Store) StartRecoveryRun(
+	priorRunID string,
+	resumeSession bool,
+) (RunRecord, RecoveryRunContext, error) {
+	var prior RunRecord
+	var runtimeID, workspace, model, thinkingLevel string
+	err := s.db.QueryRow(
+		`SELECT r.id, r.mission_id, r.task_id, r.attempt, r.status, r.session_id,
+		        b.runtime_id, b.workspace, b.model, b.thinking_level
+		 FROM runs r
+		 JOIN execution_bindings b ON b.id = r.binding_id
+		 WHERE r.id = ?
+		   AND r.attempt = (
+		     SELECT MAX(latest.attempt) FROM runs latest
+		     WHERE latest.task_id = r.task_id
+		   )`,
+		priorRunID,
+	).Scan(
+		&prior.ID,
+		&prior.MissionID,
+		&prior.TaskID,
+		&prior.Attempt,
+		&prior.Status,
+		&prior.SessionID,
+		&runtimeID,
+		&workspace,
+		&model,
+		&thinkingLevel,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RunRecord{}, RecoveryRunContext{}, ErrTaskNotReady
+	}
+	if err != nil {
+		return RunRecord{}, RecoveryRunContext{}, fmt.Errorf("get prior run: %w", err)
+	}
+	switch prior.Status {
+	case "failed", "cancelled", "blocked", "waiting_input", "unknown", "succeeded":
+	default:
+		return RunRecord{}, RecoveryRunContext{}, ErrTaskNotReady
+	}
+	runID, err := newID("run")
+	if err != nil {
+		return RunRecord{}, RecoveryRunContext{}, err
+	}
+	bindingID, err := newID("binding")
+	if err != nil {
+		return RunRecord{}, RecoveryRunContext{}, err
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.db.Exec(
+	resumeID := ""
+	if resumeSession {
+		resumeID = prior.SessionID
+	}
+	run := RunRecord{
+		ID:              runID,
+		MissionID:       prior.MissionID,
+		TaskID:          prior.TaskID,
+		BindingID:       bindingID,
+		Attempt:         prior.Attempt + 1,
+		Status:          "submitted",
+		ProgressSummary: "已提交恢复执行",
+		LastActivityAt:  now,
+		SessionID:       resumeID,
+		StartedAt:       now,
+	}
+	transaction, err := s.db.Begin()
+	if err != nil {
+		return RunRecord{}, RecoveryRunContext{}, fmt.Errorf("begin recovery run: %w", err)
+	}
+	defer transaction.Rollback()
+	update, err := transaction.Exec(
+		`UPDATE tasks SET status = 'running'
+		 WHERE id = ? AND status IN
+		 ('needs_attention', 'failed', 'evidence_insufficient', 'cancelled')`,
+		prior.TaskID,
+	)
+	if err != nil {
+		return RunRecord{}, RecoveryRunContext{}, fmt.Errorf("start recovery task: %w", err)
+	}
+	affected, err := update.RowsAffected()
+	if err != nil || affected != 1 {
+		return RunRecord{}, RecoveryRunContext{}, ErrTaskNotReady
+	}
+	if _, err := transaction.Exec(
+		`INSERT INTO execution_bindings
+		 (id, task_id, executor_type, runtime_id, workspace, model,
+		  thinking_level, created_at)
+		 VALUES (?, ?, 'local_cli', ?, ?, ?, ?, ?)`,
+		bindingID,
+		prior.TaskID,
+		runtimeID,
+		workspace,
+		model,
+		thinkingLevel,
+		now,
+	); err != nil {
+		return RunRecord{}, RecoveryRunContext{}, fmt.Errorf("create recovery binding: %w", err)
+	}
+	if _, err := transaction.Exec(
+		`INSERT INTO runs
+		 (id, mission_id, task_id, binding_id, attempt, status, progress_summary,
+		  current_activity, last_activity_at, session_id, report_json, error,
+		  started_at, finished_at)
+		 VALUES (?, ?, ?, ?, ?, 'submitted', ?, '', ?, ?, NULL, '', ?, NULL)`,
+		run.ID,
+		run.MissionID,
+		run.TaskID,
+		run.BindingID,
+		run.Attempt,
+		run.ProgressSummary,
+		now,
+		resumeID,
+		now,
+	); err != nil {
+		return RunRecord{}, RecoveryRunContext{}, fmt.Errorf("create recovery run: %w", err)
+	}
+	if _, err := transaction.Exec(
+		`UPDATE interventions SET status = 'resolved', resolved_at = ?
+		 WHERE task_id = ? AND status = 'open'`,
+		now,
+		prior.TaskID,
+	); err != nil {
+		return RunRecord{}, RecoveryRunContext{}, fmt.Errorf("resolve interventions: %w", err)
+	}
+	if err := appendMissionEvent(
+		transaction,
+		prior.MissionID,
+		"run.recovered",
+		"用户已启动新的恢复 Run",
+		now,
+	); err != nil {
+		return RunRecord{}, RecoveryRunContext{}, err
+	}
+	if err := transaction.Commit(); err != nil {
+		return RunRecord{}, RecoveryRunContext{}, fmt.Errorf("commit recovery run: %w", err)
+	}
+	return run, RecoveryRunContext{
+		RuntimeID:       runtimeID,
+		Workspace:       workspace,
+		Model:           model,
+		ThinkingLevel:   thinkingLevel,
+		ResumeSessionID: resumeID,
+	}, nil
+}
+
+// CancelRun records user cancellation before stopping the external executor.
+func (s *Store) CancelRun(runID string) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	transaction, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin run cancellation: %w", err)
+	}
+	defer transaction.Rollback()
+	var missionID, taskID string
+	var attempt int
+	if err := transaction.QueryRow(
+		`SELECT mission_id, task_id, attempt FROM runs WHERE id = ?`,
+		runID,
+	).Scan(&missionID, &taskID, &attempt); err != nil {
+		return fmt.Errorf("get cancelled run: %w", err)
+	}
+	update, err := transaction.Exec(
 		`UPDATE runs
-		 SET status = 'running', progress_summary = ?, current_activity = ?,
-		     last_activity_at = ?
-		 WHERE id = ? AND status IN ('submitted', 'running')`,
-		observation.ProgressSummary,
-		observation.CurrentActivity,
+		 SET status = 'cancelled', progress_summary = '用户已取消执行',
+		     current_activity = '', last_activity_at = ?, finished_at = ?
+		 WHERE id = ? AND status IN
+		 ('submitted', 'running', 'waiting_input', 'blocked', 'unknown')`,
+		now,
 		now,
 		runID,
 	)
 	if err != nil {
+		return fmt.Errorf("cancel run: %w", err)
+	}
+	affected, err := update.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("inspect cancelled run: %w", err)
+	}
+	if affected == 0 {
+		return transaction.Commit()
+	}
+	if _, err := transaction.Exec(
+		`UPDATE tasks SET status = 'cancelled'
+		 WHERE id = ? AND NOT EXISTS (
+		   SELECT 1 FROM runs WHERE task_id = ? AND attempt > ?
+		 )`,
+		taskID,
+		taskID,
+		attempt,
+	); err != nil {
+		return fmt.Errorf("cancel task: %w", err)
+	}
+	if _, err := transaction.Exec(
+		`UPDATE interventions SET status = 'resolved', resolved_at = ?
+		 WHERE run_id = ? AND status = 'open'`,
+		now,
+		runID,
+	); err != nil {
+		return fmt.Errorf("resolve cancelled interventions: %w", err)
+	}
+	if err := appendMissionEvent(
+		transaction,
+		missionID,
+		"run.cancelled",
+		"用户已取消 Run",
+		now,
+	); err != nil {
+		return err
+	}
+	if err := transaction.Commit(); err != nil {
+		return fmt.Errorf("commit run cancellation: %w", err)
+	}
+	return nil
+}
+
+// RecordRunObservation saves the last provider-neutral progress snapshot.
+func (s *Store) RecordRunObservation(runID string, observation RunObservation) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	decision := ReconcileObservation(observation)
+	transaction, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin run observation: %w", err)
+	}
+	defer transaction.Rollback()
+	var missionID, taskID string
+	if err := transaction.QueryRow(
+		`SELECT mission_id, task_id FROM runs WHERE id = ?`,
+		runID,
+	).Scan(&missionID, &taskID); err != nil {
+		return fmt.Errorf("locate observed run: %w", err)
+	}
+	runUpdate, err := transaction.Exec(
+		`UPDATE runs
+		 SET status = ?, progress_summary = ?, current_activity = ?,
+		     last_activity_at = ?,
+		     session_id = CASE WHEN ? <> '' THEN ? ELSE session_id END
+		 WHERE id = ? AND status IN ('submitted', 'running', 'waiting_input', 'blocked')
+		   AND NOT EXISTS (
+		     SELECT 1 FROM runs newer
+		     WHERE newer.task_id = runs.task_id AND newer.attempt > runs.attempt
+		   )`,
+		decision.RunStatus,
+		observation.ProgressSummary,
+		observation.CurrentActivity,
+		now,
+		observation.SessionID,
+		observation.SessionID,
+		runID,
+	)
+	if err != nil {
 		return fmt.Errorf("record run observation: %w", err)
+	}
+	affected, err := runUpdate.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("inspect run observation: %w", err)
+	}
+	if affected == 0 {
+		return transaction.Commit()
+	}
+	if decision.InterventionKind != "" {
+		if _, err := transaction.Exec(
+			`UPDATE tasks SET status = ? WHERE id = ? AND status IN ('running', 'needs_attention')`,
+			decision.TaskStatus,
+			taskID,
+		); err != nil {
+			return fmt.Errorf("reconcile observed task: %w", err)
+		}
+		interventionID, err := newID("intervention")
+		if err != nil {
+			return err
+		}
+		if _, err := transaction.Exec(
+			`UPDATE interventions SET status = 'resolved', resolved_at = ?
+			 WHERE run_id = ? AND status = 'open' AND kind <> ?`,
+			now,
+			runID,
+			decision.InterventionKind,
+		); err != nil {
+			return fmt.Errorf("resolve superseded intervention: %w", err)
+		}
+		if _, err := transaction.Exec(
+			`INSERT INTO interventions
+			 (id, mission_id, task_id, run_id, kind, status, detail, created_at)
+			 SELECT ?, ?, ?, ?, ?, 'open', ?, ?
+			 WHERE NOT EXISTS (
+			   SELECT 1 FROM interventions
+			   WHERE run_id = ? AND kind = ? AND status = 'open'
+			 )`,
+			interventionID,
+			missionID,
+			taskID,
+			runID,
+			decision.InterventionKind,
+			observation.ProgressSummary,
+			now,
+			runID,
+			decision.InterventionKind,
+		); err != nil {
+			return fmt.Errorf("create intervention: %w", err)
+		}
+	}
+	if err := transaction.Commit(); err != nil {
+		return fmt.Errorf("commit run observation: %w", err)
 	}
 	return nil
 }
@@ -292,8 +619,9 @@ func (s *Store) FinishRun(
 	executionErr error,
 ) error {
 	var reportJSON any
-	taskStatus := "failed"
+	taskStatus := "needs_attention"
 	runStatus := "failed"
+	interventionKind := "run_failed"
 	errorMessage := result.Error
 	if executionErr != nil {
 		errorMessage = executionErr.Error()
@@ -303,11 +631,35 @@ func (s *Store) FinishRun(
 		if err == nil {
 			encoded, _ := json.Marshal(parsed)
 			reportJSON = string(encoded)
-			taskStatus = "verifying"
+			switch parsed.Outcome {
+			case "completed":
+				taskStatus = "verifying"
+				interventionKind = ""
+			case "blocked":
+				runStatus = "blocked"
+				taskStatus = "needs_attention"
+				interventionKind = "run_blocked"
+				errorMessage = parsed.Summary
+			case "partial":
+				taskStatus = "needs_attention"
+				interventionKind = "run_incomplete"
+				errorMessage = parsed.Summary
+			}
 		} else {
 			taskStatus = "evidence_insufficient"
+			interventionKind = "report_missing"
 			errorMessage = err.Error()
 		}
+	} else if result.Status == "cancelled" || result.Status == "aborted" {
+		runStatus = "cancelled"
+		taskStatus = "cancelled"
+		interventionKind = ""
+	} else if result.Status == "blocked" {
+		runStatus = "blocked"
+		interventionKind = "run_blocked"
+	} else if result.Status == "unknown" {
+		runStatus = "unknown"
+		interventionKind = "status_unknown"
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	transaction, err := s.db.Begin()
@@ -319,7 +671,8 @@ func (s *Store) FinishRun(
 		`UPDATE runs
 		 SET status = ?, session_id = ?, report_json = ?, error = ?,
 		     last_activity_at = ?, finished_at = ?
-		 WHERE id = ? AND status IN ('submitted', 'running')`,
+		 WHERE id = ? AND status IN
+		 ('submitted', 'running', 'waiting_input', 'blocked', 'unknown')`,
 		runStatus,
 		result.SessionID,
 		reportJSON,
@@ -338,12 +691,53 @@ func (s *Store) FinishRun(
 	if affected == 0 {
 		return nil
 	}
-	if _, err := transaction.Exec(
-		`UPDATE tasks SET status = ? WHERE id = ? AND status = 'running'`,
+	taskUpdate, err := transaction.Exec(
+		`UPDATE tasks SET status = ?
+		 WHERE id = ? AND status IN ('running', 'needs_attention')
+		   AND NOT EXISTS (
+		     SELECT 1 FROM runs WHERE task_id = ? AND attempt > ?
+		   )`,
 		taskStatus,
 		run.TaskID,
-	); err != nil {
+		run.TaskID,
+		run.Attempt,
+	)
+	if err != nil {
 		return fmt.Errorf("advance task after run: %w", err)
+	}
+	taskAffected, err := taskUpdate.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("inspect advanced task: %w", err)
+	}
+	if taskAffected == 1 {
+		if _, err := transaction.Exec(
+			`UPDATE interventions SET status = 'resolved', resolved_at = ?
+			 WHERE task_id = ? AND status = 'open'`,
+			now,
+			run.TaskID,
+		); err != nil {
+			return fmt.Errorf("resolve prior interventions: %w", err)
+		}
+	}
+	if taskAffected == 1 && interventionKind != "" {
+		interventionID, err := newID("intervention")
+		if err != nil {
+			return err
+		}
+		if _, err := transaction.Exec(
+			`INSERT INTO interventions
+			 (id, mission_id, task_id, run_id, kind, status, detail, created_at)
+			 VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`,
+			interventionID,
+			run.MissionID,
+			run.TaskID,
+			run.ID,
+			interventionKind,
+			errorMessage,
+			now,
+		); err != nil {
+			return fmt.Errorf("create terminal intervention: %w", err)
+		}
 	}
 	if err := appendMissionEvent(
 		transaction,
@@ -413,5 +807,111 @@ func (s *Store) GetExecutionState(missionID string) (ExecutionState, error) {
 	if err != nil {
 		return ExecutionState{}, err
 	}
-	return ExecutionState{Tasks: tasks, Runs: runs}, nil
+	interventions, err := s.listInterventions(missionID)
+	if err != nil {
+		return ExecutionState{}, err
+	}
+	return ExecutionState{Tasks: tasks, Runs: runs, Interventions: interventions}, nil
+}
+
+func (s *Store) listInterventions(missionID string) ([]InterventionRecord, error) {
+	rows, err := s.db.Query(
+		`SELECT id, mission_id, task_id, run_id, kind, status, detail,
+		        created_at, COALESCE(resolved_at, '')
+		 FROM interventions WHERE mission_id = ? ORDER BY created_at, id`,
+		missionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list interventions: %w", err)
+	}
+	defer rows.Close()
+	records := []InterventionRecord{}
+	for rows.Next() {
+		var record InterventionRecord
+		if err := rows.Scan(
+			&record.ID, &record.MissionID, &record.TaskID, &record.RunID,
+			&record.Kind, &record.Status, &record.Detail, &record.CreatedAt,
+			&record.ResolvedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan intervention: %w", err)
+		}
+		records = append(records, record)
+	}
+	return records, rows.Err()
+}
+
+func (s *Store) recoverInterruptedRuns() error {
+	type interruptedRun struct {
+		id        string
+		missionID string
+		taskID    string
+	}
+	rows, err := s.db.Query(
+		`SELECT id, mission_id, task_id FROM runs
+		 WHERE status IN ('submitted', 'running', 'waiting_input', 'blocked')`,
+	)
+	if err != nil {
+		return fmt.Errorf("find interrupted runs: %w", err)
+	}
+	var interrupted []interruptedRun
+	for rows.Next() {
+		var run interruptedRun
+		if err := rows.Scan(&run.id, &run.missionID, &run.taskID); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan interrupted run: %w", err)
+		}
+		interrupted = append(interrupted, run)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close interrupted runs: %w", err)
+	}
+	for _, run := range interrupted {
+		transaction, err := s.db.Begin()
+		if err != nil {
+			return fmt.Errorf("begin interrupted run recovery: %w", err)
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		if _, err := transaction.Exec(
+			`UPDATE runs
+			 SET status = 'unknown', progress_summary = 'Kernel 重启后状态待确认',
+			     current_activity = '等待用户处理', last_activity_at = ?
+			 WHERE id = ? AND status IN ('submitted', 'running', 'waiting_input', 'blocked')`,
+			now,
+			run.id,
+		); err != nil {
+			transaction.Rollback()
+			return fmt.Errorf("mark interrupted run unknown: %w", err)
+		}
+		if _, err := transaction.Exec(
+			`UPDATE tasks SET status = 'needs_attention'
+			 WHERE id = ? AND status IN ('running', 'needs_attention')`,
+			run.taskID,
+		); err != nil {
+			transaction.Rollback()
+			return fmt.Errorf("mark interrupted task for attention: %w", err)
+		}
+		interventionID, err := newID("intervention")
+		if err != nil {
+			transaction.Rollback()
+			return err
+		}
+		if _, err := transaction.Exec(
+			`INSERT INTO interventions
+			 (id, mission_id, task_id, run_id, kind, status, detail, created_at)
+			 VALUES (?, ?, ?, ?, 'status_unknown', 'open',
+			         'Kernel 重启后无法确认外部执行状态', ?)`,
+			interventionID,
+			run.missionID,
+			run.taskID,
+			run.id,
+			now,
+		); err != nil {
+			transaction.Rollback()
+			return fmt.Errorf("create restart intervention: %w", err)
+		}
+		if err := transaction.Commit(); err != nil {
+			return fmt.Errorf("commit interrupted run recovery: %w", err)
+		}
+	}
+	return nil
 }

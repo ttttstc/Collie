@@ -158,6 +158,20 @@ func TestLocalCLITaskExecutorUsesConfiguredClaudeRuntime(t *testing.T) {
 	}
 }
 
+func TestCLIObservationStatusNormalization(t *testing.T) {
+	tests := map[string]string{
+		"input_required": "waiting_input",
+		"blocked":        "blocked",
+		"disconnected":   "unknown",
+		"working":        "running",
+	}
+	for input, want := range tests {
+		if got := normalizeCLIObservationStatus(input); got != want {
+			t.Fatalf("normalize %q = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func runFakeTaskClaude() {
 	scanner := bufio.NewScanner(os.Stdin)
 	if !scanner.Scan() {

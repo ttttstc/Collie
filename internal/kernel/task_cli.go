@@ -66,9 +66,10 @@ func (executor *LocalCLITaskExecutor) Execute(
 			activity = event.Status
 		}
 		observe(RunObservation{
-			Status:          "running",
+			Status:          normalizeCLIObservationStatus(event.Status),
 			ProgressSummary: event.Content,
 			CurrentActivity: activity,
+			SessionID:       event.SessionID,
 		})
 	})
 	if err != nil {
@@ -80,4 +81,17 @@ func (executor *LocalCLITaskExecutor) Execute(
 		RawReport: report.Summary,
 		Error:     report.Error,
 	}, nil
+}
+
+func normalizeCLIObservationStatus(status string) string {
+	switch status {
+	case "waiting_input", "input_required", "waiting":
+		return "waiting_input"
+	case "blocked":
+		return "blocked"
+	case "unknown", "disconnected", "offline":
+		return "unknown"
+	default:
+		return "running"
+	}
 }

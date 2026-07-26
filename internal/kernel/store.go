@@ -39,6 +39,10 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := store.recoverInterruptedRuns(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return store, nil
 }
 
@@ -165,6 +169,8 @@ func (s *Store) initialize() error {
 			executor_type TEXT NOT NULL,
 			runtime_id TEXT NOT NULL REFERENCES runtime_profiles(id),
 			workspace TEXT NOT NULL,
+			model TEXT NOT NULL DEFAULT '',
+			thinking_level TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS runs (
@@ -185,11 +191,75 @@ func (s *Store) initialize() error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS runs_mission_timeline
 		 ON runs (mission_id, started_at, id)`,
+		`CREATE TABLE IF NOT EXISTS interventions (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(id),
+			task_id TEXT NOT NULL REFERENCES tasks(id),
+			run_id TEXT NOT NULL REFERENCES runs(id),
+			kind TEXT NOT NULL,
+			status TEXT NOT NULL,
+			detail TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			resolved_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS interventions_mission_open
+		 ON interventions (mission_id, status, created_at)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {
 			return fmt.Errorf("initialize database: %w", err)
 		}
+	}
+	if err := s.ensureColumn(
+		"execution_bindings",
+		"model",
+		"TEXT NOT NULL DEFAULT ''",
+	); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(
+		"execution_bindings",
+		"thinking_level",
+		"TEXT NOT NULL DEFAULT ''",
+	); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) ensureColumn(table, column, definition string) error {
+	rows, err := s.db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return fmt.Errorf("inspect %s schema: %w", table, err)
+	}
+	found := false
+	for rows.Next() {
+		var position, required, primaryKey int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(
+			&position,
+			&name,
+			&columnType,
+			&required,
+			&defaultValue,
+			&primaryKey,
+		); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan %s schema: %w", table, err)
+		}
+		found = found || name == column
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close %s schema: %w", table, err)
+	}
+	if found {
+		return nil
+	}
+	if _, err := s.db.Exec(
+		"ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition,
+	); err != nil {
+		return fmt.Errorf("add %s.%s: %w", table, column, err)
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import { KernelClient, KernelSupervisor } from './kernel'
 import type {
   MissionDraftInput,
   PlanProposal,
+  RunRecoveryInput,
   SettingsSnapshot,
   TaskRunInput
 } from '../shared/contracts'
@@ -71,6 +72,14 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     'kernel:update-mission',
     (_event, id: string, input: MissionDraftInput) => client.updateMission(id, input)
+  )
+  ipcMain.handle('kernel:cancel-run', (_event, runID: string) =>
+    client.cancelRun(runID)
+  )
+  ipcMain.handle(
+    'kernel:recover-run',
+    (_event, runID: string, input: RunRecoveryInput) =>
+      client.recoverRun(runID, input)
   )
   ipcMain.handle(
     'kernel:generate-plan',

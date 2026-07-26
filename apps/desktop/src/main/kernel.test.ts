@@ -152,3 +152,41 @@ test('桌面客户端启动 Task 并读取统一执行状态', async () => {
     undefined
   )
 })
+
+test('桌面客户端发送取消和恢复控制动作', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ status: 'cancelled' }), { status: 202 })
+    )
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: 'run-2', status: 'submitted' }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+  const client = new KernelClient('http://127.0.0.1:17400', fetch)
+
+  await client.cancelRun('run-1')
+  await client.recoverRun('run-1', {
+    mode: 'resume',
+    user_input: '目标平台是 Windows'
+  })
+
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    'http://127.0.0.1:17400/api/runs/run-1/cancel',
+    { method: 'POST' }
+  )
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    'http://127.0.0.1:17400/api/runs/run-1/recover',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        mode: 'resume',
+        user_input: '目标平台是 Windows'
+      })
+    })
+  )
+})

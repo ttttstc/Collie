@@ -6,6 +6,7 @@ import type {
   PlanDraft,
   PlanProposal,
   PlanVersion,
+  RunRecoveryInput,
   RunRecord,
   SettingsSnapshot,
   TaskRunInput
@@ -23,6 +24,8 @@ declare global {
       confirmPlan(missionID: string): Promise<PlanVersion>
       startTaskRun(taskID: string, input: TaskRunInput): Promise<RunRecord>
       getExecutionState(missionID: string): Promise<ExecutionState>
+      cancelRun(runID: string): Promise<void>
+      recoverRun(runID: string, input: RunRecoveryInput): Promise<RunRecord>
     }
   }
 }
