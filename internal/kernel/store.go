@@ -142,6 +142,49 @@ func (s *Store) initialize() error {
 			published_at TEXT NOT NULL,
 			UNIQUE (mission_id, version)
 		)`,
+		`CREATE TABLE IF NOT EXISTS tasks (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+			plan_id TEXT NOT NULL REFERENCES plan_versions(id),
+			plan_version INTEGER NOT NULL,
+			stage_id TEXT NOT NULL,
+			stage_position INTEGER NOT NULL,
+			task_position INTEGER NOT NULL,
+			title TEXT NOT NULL,
+			objective TEXT NOT NULL,
+			role TEXT NOT NULL,
+			depends_on_json TEXT NOT NULL,
+			status TEXT NOT NULL,
+			revision INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS tasks_mission_order
+		 ON tasks (mission_id, stage_position, task_position)`,
+		`CREATE TABLE IF NOT EXISTS execution_bindings (
+			id TEXT PRIMARY KEY,
+			task_id TEXT NOT NULL REFERENCES tasks(id),
+			executor_type TEXT NOT NULL,
+			runtime_id TEXT NOT NULL REFERENCES runtime_profiles(id),
+			workspace TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS runs (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(id),
+			task_id TEXT NOT NULL REFERENCES tasks(id),
+			binding_id TEXT NOT NULL REFERENCES execution_bindings(id),
+			attempt INTEGER NOT NULL,
+			status TEXT NOT NULL,
+			progress_summary TEXT NOT NULL,
+			current_activity TEXT NOT NULL,
+			last_activity_at TEXT NOT NULL,
+			session_id TEXT NOT NULL,
+			report_json TEXT,
+			error TEXT NOT NULL,
+			started_at TEXT NOT NULL,
+			finished_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS runs_mission_timeline
+		 ON runs (mission_id, started_at, id)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {

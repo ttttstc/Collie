@@ -102,3 +102,53 @@ test('仅在用户配置后随桌面端停止 Kernel', async () => {
     expect.objectContaining({ method: 'POST' })
   )
 })
+
+test('桌面客户端启动 Task 并读取统一执行状态', async () => {
+  const run = {
+    id: 'run-1',
+    mission_id: 'mission-1',
+    task_id: 'plan-1__task-1',
+    binding_id: 'binding-1',
+    attempt: 1,
+    status: 'submitted',
+    progress_summary: '已提交到执行器',
+    current_activity: '',
+    last_activity_at: '2026-07-27T00:00:00Z',
+    session_id: '',
+    report: null,
+    error: '',
+    started_at: '2026-07-27T00:00:00Z'
+  }
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify(run), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ tasks: [], runs: [run] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+  const client = new KernelClient('http://127.0.0.1:17400', fetch)
+
+  await client.startTaskRun('plan-1__task-1', { runtime_id: 'codex-default' })
+  await client.getExecutionState('mission-1')
+
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    'http://127.0.0.1:17400/api/tasks/plan-1__task-1/runs',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ runtime_id: 'codex-default' })
+    })
+  )
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    'http://127.0.0.1:17400/api/missions/mission-1/execution-state',
+    undefined
+  )
+})

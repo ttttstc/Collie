@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -340,6 +341,9 @@ func (s *Store) PublishFirstPlanVersion(missionID string) (PlanVersion, error) {
 	); err != nil {
 		return PlanVersion{}, fmt.Errorf("confirm plan draft: %w", err)
 	}
+	if err := materializeTasks(transaction, version); err != nil {
+		return PlanVersion{}, err
+	}
 	if _, err := transaction.Exec(
 		`UPDATE missions SET status = 'planned', updated_at = ? WHERE id = ?`,
 		now,
@@ -463,7 +467,10 @@ func validatePlanProposal(proposal PlanProposal, mission MissionDraft) error {
 		"verification": {}, "review": {},
 	}
 	for _, stage := range proposal.Stages {
-		if stage.ID == "" || stage.Title == "" || stage.Objective == "" || len(stage.Tasks) == 0 {
+		if !planIdentityPattern.MatchString(stage.ID) ||
+			stage.Title == "" ||
+			stage.Objective == "" ||
+			len(stage.Tasks) == 0 {
 			return errors.New("each stage requires identity, content, and tasks")
 		}
 		if _, exists := stageIDs[stage.ID]; exists {
@@ -471,7 +478,9 @@ func validatePlanProposal(proposal PlanProposal, mission MissionDraft) error {
 		}
 		stageIDs[stage.ID] = struct{}{}
 		for _, task := range stage.Tasks {
-			if task.ID == "" || task.Title == "" || task.Objective == "" {
+			if !planIdentityPattern.MatchString(task.ID) ||
+				task.Title == "" ||
+				task.Objective == "" {
 				return errors.New("each task requires identity and content")
 			}
 			if _, valid := roles[task.Role]; !valid {
@@ -522,7 +531,9 @@ func validatePlanProposal(proposal PlanProposal, mission MissionDraft) error {
 
 	finalGates := 0
 	for _, gate := range proposal.AcceptancePlan.Gates {
-		if gate.ID == "" || gate.Title == "" || gate.Approver == "" {
+		if !planIdentityPattern.MatchString(gate.ID) ||
+			gate.Title == "" ||
+			gate.Approver == "" {
 			return errors.New("each milestone gate requires identity, title, and approver")
 		}
 		if _, exists := stageIDs[gate.AfterStageID]; !exists {
@@ -537,6 +548,8 @@ func validatePlanProposal(proposal PlanProposal, mission MissionDraft) error {
 	}
 	return nil
 }
+
+var planIdentityPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 func hasDependencyCycle(stages []PlanStage) bool {
 	dependencies := map[string][]string{}

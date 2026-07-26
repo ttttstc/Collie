@@ -15,6 +15,7 @@ export interface Bootstrap {
   missions: MissionDraft[]
   runtime_profiles: RuntimeProfile[]
   plan_states: Record<string, PlanState>
+  execution_states: Record<string, ExecutionState>
 }
 
 export interface CompletionRequirement {
@@ -115,6 +116,68 @@ export interface PlanVersion {
 export interface PlanState {
   draft: PlanDraft | null
   current_version: PlanVersion | null
+}
+
+export interface TaskRecord {
+  id: string
+  mission_id: string
+  plan_id: string
+  plan_version: number
+  stage_id: string
+  title: string
+  objective: string
+  role: PlanRole
+  depends_on: string[]
+  status: string
+  revision: number
+}
+
+export interface ExecutionReport {
+  schema_version: string
+  outcome: 'completed' | 'partial' | 'blocked'
+  summary: string
+  completed_work: string[]
+  remaining_work: string[]
+  artifacts: Array<{ name: string; uri: string }>
+  verification_results: Array<{
+    name: string
+    status: 'passed' | 'failed' | 'not_run'
+    details: string
+  }>
+  evidence: Array<{ kind: string; uri: string; summary: string }>
+  issues: string[]
+  deviations: string[]
+  unresolved_questions: string[]
+  next_steps: string[]
+  handoff_summary: string
+}
+
+export interface RunRecord {
+  id: string
+  mission_id: string
+  task_id: string
+  binding_id: string
+  attempt: number
+  status: string
+  progress_summary: string
+  current_activity: string
+  last_activity_at: string
+  session_id: string
+  report: ExecutionReport | null
+  error: string
+  started_at: string
+  finished_at?: string
+}
+
+export interface ExecutionState {
+  tasks: TaskRecord[]
+  runs: RunRecord[]
+}
+
+export interface TaskRunInput {
+  runtime_id: string
+  model?: string
+  thinking_level?: string
 }
 
 export interface MissionDraftInput {

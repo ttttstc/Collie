@@ -19,7 +19,8 @@ test('用户查看中文控制台并切换到英文', async () => {
     },
     missions: [],
     runtime_profiles: [],
-    plan_states: {}
+    plan_states: {},
+    execution_states: {}
   }
 
   render(
@@ -28,8 +29,10 @@ test('用户查看中文控制台并切换到英文', async () => {
       onMissionCreate={vi.fn()}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={vi.fn()}
+      onExecutionStateGet={vi.fn()}
       onPlanGenerate={vi.fn()}
       onPlanUpdate={vi.fn()}
+      onTaskRunStart={vi.fn()}
       onSettingsChange={updateSettings}
     />
   )
@@ -96,13 +99,16 @@ test('用户创建 Mission 草稿并在概览查看完整内容', async () => {
         kernel: { status: 'running', launch_count: 1 },
         missions: [],
         runtime_profiles: [],
-        plan_states: {}
+        plan_states: {},
+        execution_states: {}
       }}
       onMissionCreate={createMission}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={vi.fn()}
+      onExecutionStateGet={vi.fn()}
       onPlanGenerate={vi.fn()}
       onPlanUpdate={vi.fn()}
+      onTaskRunStart={vi.fn()}
       onSettingsChange={vi.fn()}
     />
   )
@@ -163,13 +169,16 @@ test('用户从目标列表编辑 Mission 草稿', async () => {
         kernel: { status: 'running', launch_count: 2 },
         missions: [original],
         runtime_profiles: [],
-        plan_states: {}
+        plan_states: {},
+        execution_states: {}
       }}
       onMissionCreate={vi.fn()}
       onMissionUpdate={updateMission}
       onPlanConfirm={vi.fn()}
+      onExecutionStateGet={vi.fn()}
       onPlanGenerate={vi.fn()}
       onPlanUpdate={vi.fn()}
+      onTaskRunStart={vi.fn()}
       onSettingsChange={vi.fn()}
     />
   )
@@ -294,13 +303,16 @@ test('用户选择参谋 Runtime 生成并审阅初始计划', async () => {
         ],
         plan_states: {
           [mission.id]: { draft: null, current_version: null }
-        }
+        },
+        execution_states: {}
       }}
       onMissionCreate={vi.fn()}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={confirmPlan}
+      onExecutionStateGet={vi.fn().mockResolvedValue({ tasks: [], runs: [] })}
       onPlanGenerate={generatePlan}
       onPlanUpdate={updatePlan}
+      onTaskRunStart={vi.fn()}
       onSettingsChange={vi.fn()}
     />
   )
@@ -365,13 +377,16 @@ test('用户配置默认参谋 Runtime', async () => {
         kernel: { status: 'running', launch_count: 1 },
         missions: [],
         runtime_profiles: profiles,
-        plan_states: {}
+        plan_states: {},
+        execution_states: {}
       }}
       onMissionCreate={vi.fn()}
       onMissionUpdate={vi.fn()}
       onPlanConfirm={vi.fn()}
+      onExecutionStateGet={vi.fn()}
       onPlanGenerate={vi.fn()}
       onPlanUpdate={vi.fn()}
+      onTaskRunStart={vi.fn()}
       onSettingsChange={updateSettings}
     />
   )
@@ -387,4 +402,164 @@ test('用户配置默认参谋 Runtime', async () => {
     stop_kernel_on_exit: false,
     default_advisor_runtime_id: 'claude-default'
   })
+})
+
+test('用户用单 Agent CLI 执行 Task 并停在待验证状态', async () => {
+  const user = userEvent.setup()
+  const mission = {
+    id: 'mission_execute',
+    title: '交付桌面闭环',
+    objective: '执行一个真实任务',
+    scope: '本地工作区',
+    constraints: ['不得绕过验收'],
+    completion_requirements: [
+      { id: 'requirement_final', description: '提供测试证据' }
+    ],
+    status: 'planned' as const,
+    created_at: '2026-07-27T00:00:00Z',
+    updated_at: '2026-07-27T00:00:00Z'
+  }
+  const proposal = {
+    summary: '执行后验证',
+    stages: [{
+      id: 'stage-1',
+      title: '实现',
+      objective: '完成能力',
+      tasks: [{
+        id: 'task-1',
+        title: '实现执行链路',
+        objective: '完成直接 CLI 执行',
+        role: 'implementation' as const,
+        depends_on: []
+      }]
+    }],
+    acceptance_plan: {
+      checks: [{
+        requirement_id: 'requirement_final',
+        verification_method: '运行测试',
+        required_evidence: '测试报告'
+      }],
+      gates: [{
+        id: 'gate-final',
+        title: '最终验收',
+        after_stage_id: 'stage-1',
+        approver: '目标负责人',
+        final: true
+      }]
+    }
+  }
+  const readyTask = {
+    id: 'task-1',
+    mission_id: mission.id,
+    plan_id: 'plan-1',
+    plan_version: 1,
+    stage_id: 'stage-1',
+    title: '实现执行链路',
+    objective: '完成直接 CLI 执行',
+    role: 'implementation' as const,
+    depends_on: [],
+    status: 'ready',
+    revision: 1
+  }
+  const startTaskRun = vi.fn().mockResolvedValue({
+    id: 'run-1',
+    mission_id: mission.id,
+    task_id: readyTask.id,
+    binding_id: 'binding-1',
+    attempt: 1,
+    status: 'submitted',
+    progress_summary: '已提交到执行器',
+    current_activity: '',
+    last_activity_at: '2026-07-27T00:01:00Z',
+    session_id: '',
+    report: null,
+    error: '',
+    started_at: '2026-07-27T00:01:00Z'
+  })
+  const getExecutionState = vi.fn().mockResolvedValue({
+    tasks: [{ ...readyTask, status: 'verifying' }],
+    runs: [{
+      ...(await startTaskRun()),
+      status: 'succeeded',
+      progress_summary: '实现与测试已完成',
+      current_activity: '整理交接信息',
+      session_id: 'session-1',
+      report: {
+        schema_version: '1.0',
+        outcome: 'completed',
+        summary: '执行链路已完成并通过目标测试',
+        completed_work: ['实现执行链路'],
+        remaining_work: [],
+        artifacts: [],
+        verification_results: [],
+        evidence: [],
+        issues: [],
+        deviations: [],
+        unresolved_questions: [],
+        next_steps: ['等待控制面验证'],
+        handoff_summary: '请验证测试结果'
+      }
+    }]
+  })
+  startTaskRun.mockClear()
+
+  render(
+    <App
+      initialBootstrap={{
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
+        kernel: { status: 'running', launch_count: 1 },
+        missions: [mission],
+        runtime_profiles: [{
+          id: 'codex-default',
+          display_name: 'Codex CLI',
+          protocol_family: 'codex',
+          command_name: 'codex',
+          path_override: '',
+          fixed_args: [],
+          enabled: true,
+          available: true,
+          diagnostic: ''
+        }],
+        plan_states: {
+          [mission.id]: {
+            draft: null,
+            current_version: {
+              id: 'plan-1',
+              mission_id: mission.id,
+              version: 1,
+              advisor_runtime_id: 'codex-default',
+              status: 'published',
+              proposal,
+              published_at: '2026-07-27T00:00:00Z'
+            }
+          }
+        },
+        execution_states: {
+          [mission.id]: { tasks: [readyTask], runs: [] }
+        }
+      }}
+      onExecutionStateGet={getExecutionState}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
+      onSettingsChange={vi.fn()}
+      onTaskRunStart={startTaskRun}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: /交付桌面闭环/ }))
+  await user.click(screen.getByRole('button', { name: '开始执行' }))
+
+  expect(startTaskRun).toHaveBeenCalledWith('task-1', {
+    runtime_id: 'codex-default'
+  })
+  expect(await screen.findByText('待验证')).toBeInTheDocument()
+  expect(screen.getByText('执行链路已完成并通过目标测试')).toBeInTheDocument()
+  expect(screen.queryByText('已通过')).not.toBeInTheDocument()
 })

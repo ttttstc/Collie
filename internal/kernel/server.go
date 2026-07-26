@@ -1,10 +1,13 @@
 package kernel
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 )
 
 // Health is the Kernel liveness response.
@@ -21,18 +24,21 @@ type KernelInfo struct {
 
 // Bootstrap is the desktop's initial authoritative snapshot.
 type Bootstrap struct {
-	Settings        Settings             `json:"settings"`
-	Kernel          KernelInfo           `json:"kernel"`
-	Missions        []MissionDraft       `json:"missions"`
-	RuntimeProfiles []RuntimeProfile     `json:"runtime_profiles"`
-	PlanStates      map[string]PlanState `json:"plan_states"`
+	Settings        Settings                  `json:"settings"`
+	Kernel          KernelInfo                `json:"kernel"`
+	Missions        []MissionDraft            `json:"missions"`
+	RuntimeProfiles []RuntimeProfile          `json:"runtime_profiles"`
+	PlanStates      map[string]PlanState      `json:"plan_states"`
+	ExecutionStates map[string]ExecutionState `json:"execution_states"`
 }
 
 // Server exposes the Kernel's local HTTP interface.
 type Server struct {
-	store    *Store
-	shutdown func()
-	advisor  AdvisorGenerator
+	store         *Store
+	shutdown      func()
+	advisor       AdvisorGenerator
+	taskExecutor  TaskExecutor
+	workspaceRoot string
 }
 
 // Option configures a Server.
@@ -49,6 +55,14 @@ func WithShutdown(shutdown func()) Option {
 func WithAdvisorGenerator(advisor AdvisorGenerator) Option {
 	return func(server *Server) {
 		server.advisor = advisor
+	}
+}
+
+// WithTaskExecutor registers direct CLI execution and its workspace root.
+func WithTaskExecutor(executor TaskExecutor, workspaceRoot string) Option {
+	return func(server *Server) {
+		server.taskExecutor = executor
+		server.workspaceRoot = workspaceRoot
 	}
 }
 
@@ -83,6 +97,11 @@ func (s *Server) Handler() http.Handler {
 		s.confirmPlanDraft,
 	)
 	mux.HandleFunc("GET /api/missions/{missionID}/plan-state", s.getPlanState)
+	mux.HandleFunc("POST /api/tasks/{taskID}/runs", s.startTaskRun)
+	mux.HandleFunc(
+		"GET /api/missions/{missionID}/execution-state",
+		s.getExecutionState,
+	)
 	return mux
 }
 
@@ -112,6 +131,7 @@ func (s *Server) bootstrap(writer http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	planStates := make(map[string]PlanState, len(missions))
+	executionStates := make(map[string]ExecutionState, len(missions))
 	for _, mission := range missions {
 		state, err := s.store.GetPlanState(mission.ID)
 		if err != nil {
@@ -119,6 +139,12 @@ func (s *Server) bootstrap(writer http.ResponseWriter, _ *http.Request) {
 			return
 		}
 		planStates[mission.ID] = state
+		executionState, err := s.store.GetExecutionState(mission.ID)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		executionStates[mission.ID] = executionState
 	}
 	writeJSON(writer, http.StatusOK, Bootstrap{
 		Settings: settings,
@@ -129,6 +155,7 @@ func (s *Server) bootstrap(writer http.ResponseWriter, _ *http.Request) {
 		Missions:        missions,
 		RuntimeProfiles: runtimeProfiles,
 		PlanStates:      planStates,
+		ExecutionStates: executionStates,
 	})
 }
 
@@ -373,6 +400,102 @@ func (s *Server) getPlanState(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	state, err := s.store.GetPlanState(request.PathValue("missionID"))
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, state)
+}
+
+func (s *Server) startTaskRun(writer http.ResponseWriter, request *http.Request) {
+	if s.taskExecutor == nil || s.workspaceRoot == "" {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "task executor is not configured"})
+		return
+	}
+	var input struct {
+		RuntimeID     string `json:"runtime_id"`
+		Model         string `json:"model"`
+		ThinkingLevel string `json:"thinking_level"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || input.RuntimeID == "" {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "runtime profile is required"})
+		return
+	}
+	if _, err := s.store.RuntimeProfile(input.RuntimeID); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "runtime profile was not found"})
+		return
+	}
+	task, err := s.store.GetTask(request.PathValue("taskID"))
+	if err != nil {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": "task is not ready"})
+		return
+	}
+	mission, err := s.store.GetMissionDraft(task.MissionID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	planState, err := s.store.GetPlanState(task.MissionID)
+	if err != nil || planState.CurrentVersion == nil {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": "published plan is required"})
+		return
+	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	prompt, err := PackageTaskPrompt(PromptContext{
+		Mission:  mission,
+		Plan:     *planState.CurrentVersion,
+		Task:     task,
+		Language: settings.Language,
+	})
+	if err != nil {
+		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	workspace := filepath.Join(s.workspaceRoot, task.MissionID, task.ID)
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		writeError(writer, err)
+		return
+	}
+	run, err := s.store.StartRun(task, input.RuntimeID, workspace)
+	if errors.Is(err, ErrTaskNotReady) {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": "task is not ready"})
+		return
+	}
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	executionRequest := TaskExecutionRequest{
+		Mission:       mission,
+		Plan:          *planState.CurrentVersion,
+		Task:          task,
+		RuntimeID:     input.RuntimeID,
+		Model:         input.Model,
+		ThinkingLevel: input.ThinkingLevel,
+		Prompt:        prompt,
+		Workspace:     workspace,
+	}
+	go func() {
+		result, executeErr := s.taskExecutor.Execute(
+			context.Background(),
+			executionRequest,
+			func(observation RunObservation) {
+				_ = s.store.RecordRunObservation(run.ID, observation)
+			},
+		)
+		_ = s.store.FinishRun(run, result, executeErr)
+	}()
+	writeJSON(writer, http.StatusAccepted, run)
+}
+
+func (s *Server) getExecutionState(writer http.ResponseWriter, request *http.Request) {
+	state, err := s.store.GetExecutionState(request.PathValue("missionID"))
 	if err != nil {
 		writeError(writer, err)
 		return

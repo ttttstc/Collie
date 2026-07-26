@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import {
   App,
   type Bootstrap,
+  type TaskRunInput,
   type MissionDraftInput,
   type PlanProposal,
   type SettingsSnapshot
@@ -21,7 +22,8 @@ const fallback: Bootstrap = {
   },
   missions: [],
   runtime_profiles: [],
-  plan_states: {}
+  plan_states: {},
+  execution_states: {}
 }
 
 async function start(): Promise<void> {
@@ -61,6 +63,18 @@ async function start(): Promise<void> {
     }
     return window.collie.confirmPlan(missionID)
   }
+  const startTaskRun = async (taskID: string, input: TaskRunInput) => {
+    if (!window.collie) {
+      throw new Error('Kernel bridge unavailable')
+    }
+    return window.collie.startTaskRun(taskID, input)
+  }
+  const getExecutionState = async (missionID: string) => {
+    if (!window.collie) {
+      throw new Error('Kernel bridge unavailable')
+    }
+    return window.collie.getExecutionState(missionID)
+  }
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
@@ -71,6 +85,8 @@ async function start(): Promise<void> {
         onPlanConfirm={confirmPlan}
         onPlanGenerate={generatePlan}
         onPlanUpdate={updatePlan}
+        onTaskRunStart={startTaskRun}
+        onExecutionStateGet={getExecutionState}
         onSettingsChange={updateSettings}
       />
     </StrictMode>

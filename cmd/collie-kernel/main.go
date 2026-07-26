@@ -29,15 +29,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	server := &http.Server{Addr: *listen}
-	advisor := kernel.NewLocalCLIAdvisor(
-		store,
-		filepath.Join(filepath.Dir(*dataPath), "workspaces"),
-		nil,
-	)
+	workspaceRoot := filepath.Join(filepath.Dir(*dataPath), "workspaces")
+	advisor := kernel.NewLocalCLIAdvisor(store, workspaceRoot, nil)
+	taskExecutor := kernel.NewLocalCLITaskExecutor(store, nil)
 	kernelServer := kernel.NewServer(
 		store,
 		kernel.WithShutdown(stop),
 		kernel.WithAdvisorGenerator(advisor),
+		kernel.WithTaskExecutor(taskExecutor, workspaceRoot),
 	)
 	server.Handler = kernelServer.Handler()
 

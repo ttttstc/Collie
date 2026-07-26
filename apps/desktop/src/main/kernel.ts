@@ -2,12 +2,15 @@ import { spawn } from 'node:child_process'
 
 import type {
   Bootstrap,
+  ExecutionState,
   MissionDraft,
   MissionDraftInput,
   PlanDraft,
   PlanProposal,
   PlanVersion,
-  SettingsSnapshot
+  RunRecord,
+  SettingsSnapshot,
+  TaskRunInput
 } from '../shared/contracts'
 
 type Fetch = typeof globalThis.fetch
@@ -86,6 +89,20 @@ export class KernelClient {
     return this.request<PlanVersion>(
       `/api/missions/${encodeURIComponent(missionID)}/plan-draft/confirm`,
       { method: 'POST' }
+    )
+  }
+
+  async startTaskRun(taskID: string, input: TaskRunInput): Promise<RunRecord> {
+    return this.request<RunRecord>(`/api/tasks/${encodeURIComponent(taskID)}/runs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    })
+  }
+
+  async getExecutionState(missionID: string): Promise<ExecutionState> {
+    return this.request<ExecutionState>(
+      `/api/missions/${encodeURIComponent(missionID)}/execution-state`
     )
   }
 

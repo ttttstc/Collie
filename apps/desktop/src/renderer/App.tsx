@@ -17,6 +17,7 @@ import { useState, type FormEvent } from 'react'
 
 import type {
   Bootstrap,
+  ExecutionState,
   Language,
   MissionDraft,
   MissionDraftInput,
@@ -26,7 +27,9 @@ import type {
   PlanState,
   PlanVersion,
   RuntimeProfile,
-  SettingsSnapshot
+  RunRecord,
+  SettingsSnapshot,
+  TaskRunInput
 } from '../shared/contracts'
 import './styles.css'
 
@@ -40,7 +43,9 @@ export type {
   PlanState,
   PlanVersion,
   RuntimeProfile,
-  SettingsSnapshot
+  RunRecord,
+  SettingsSnapshot,
+  TaskRunInput
 } from '../shared/contracts'
 
 interface AppProps {
@@ -50,6 +55,8 @@ interface AppProps {
   onPlanGenerate: (missionID: string, runtimeID: string) => Promise<PlanDraft>
   onPlanUpdate: (missionID: string, proposal: PlanProposal) => Promise<PlanDraft>
   onPlanConfirm: (missionID: string) => Promise<PlanVersion>
+  onTaskRunStart: (taskID: string, input: TaskRunInput) => Promise<RunRecord>
+  onExecutionStateGet: (missionID: string) => Promise<ExecutionState>
   onSettingsChange: (settings: SettingsSnapshot) => void | Promise<void>
 }
 
@@ -117,6 +124,23 @@ const messages = {
     stageObjective: '阶段目标',
     taskTitle: '任务名称',
     taskObjective: '任务目标',
+    taskExecution: '任务执行',
+    executionRuntime: '执行运行时',
+    executeTask: '开始执行',
+    executingTask: '正在执行…',
+    executionFailed: '任务启动失败，请检查执行运行时。',
+    progress: '执行进展',
+    currentActivity: '当前活动',
+    executionReport: '执行报告',
+    taskStatuses: {
+      ready: '可执行',
+      waiting_dependency: '等待依赖',
+      running: '执行中',
+      verifying: '待验证',
+      evidence_insufficient: '证据不足',
+      failed: '执行失败',
+      passed: '已通过'
+    },
     roles: {
       research: '调研',
       design: '方案',
@@ -188,6 +212,23 @@ const messages = {
     stageObjective: 'Stage objective',
     taskTitle: 'Task name',
     taskObjective: 'Task objective',
+    taskExecution: 'Task execution',
+    executionRuntime: 'Execution runtime',
+    executeTask: 'Start execution',
+    executingTask: 'Executing…',
+    executionFailed: 'Could not start the Task. Check the execution runtime.',
+    progress: 'Progress',
+    currentActivity: 'Current activity',
+    executionReport: 'Execution report',
+    taskStatuses: {
+      ready: 'Ready',
+      waiting_dependency: 'Waiting for dependency',
+      running: 'Running',
+      verifying: 'Awaiting verification',
+      evidence_insufficient: 'Evidence insufficient',
+      failed: 'Execution failed',
+      passed: 'Passed'
+    },
     roles: {
       research: 'Research',
       design: 'Design',
@@ -206,14 +247,19 @@ export function App({
   initialBootstrap,
   onMissionCreate,
   onMissionUpdate,
+  onExecutionStateGet,
   onPlanConfirm,
   onPlanGenerate,
   onPlanUpdate,
+  onTaskRunStart,
   onSettingsChange
 }: AppProps): React.JSX.Element {
   const [settings, setSettings] = useState(initialBootstrap.settings)
   const [missions, setMissions] = useState(initialBootstrap.missions)
   const [planStates, setPlanStates] = useState(initialBootstrap.plan_states)
+  const [executionStates, setExecutionStates] = useState(
+    initialBootstrap.execution_states
+  )
   const [selectedMission, setSelectedMission] = useState<MissionDraft | null>(null)
   const [view, setView] = useState<View>('missions')
   const copy = messages[settings.language]
@@ -298,6 +344,7 @@ export function App({
 
   const confirmPlan = async (missionID: string): Promise<PlanVersion> => {
     const version = await onPlanConfirm(missionID)
+    const executionState = await onExecutionStateGet(missionID)
     setPlanStates((current) => ({
       ...current,
       [missionID]: {
@@ -313,7 +360,27 @@ export function App({
     setSelectedMission((current) =>
       current?.id === missionID ? { ...current, status: 'planned' } : current
     )
+    setExecutionStates((current) => ({ ...current, [missionID]: executionState }))
     return version
+  }
+
+  const startTaskRun = async (
+    missionID: string,
+    taskID: string,
+    input: TaskRunInput
+  ): Promise<void> => {
+    await onTaskRunStart(taskID, input)
+    for (let attempt = 0; attempt < 7_200; attempt += 1) {
+      const executionState = await onExecutionStateGet(missionID)
+      setExecutionStates((current) => ({ ...current, [missionID]: executionState }))
+      const run = [...executionState.runs]
+        .reverse()
+        .find((item) => item.task_id === taskID)
+      if (run && (run.status === 'succeeded' || run.status === 'failed')) {
+        return
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+    }
   }
 
   return (
@@ -521,6 +588,10 @@ export function App({
               }
             }
             runtimeProfiles={initialBootstrap.runtime_profiles}
+            executionState={
+              executionStates[selectedMission.id] ?? { tasks: [], runs: [] }
+            }
+            onStartTaskRun={startTaskRun}
           />
         )}
 
@@ -636,22 +707,30 @@ function MissionForm({
 function MissionOverview({
   copy,
   defaultAdvisorRuntimeID,
+  executionState,
   mission,
   onBack,
   onConfirmPlan,
   onEdit,
   onGeneratePlan,
+  onStartTaskRun,
   onUpdatePlan,
   planState,
   runtimeProfiles
 }: {
   copy: Copy
   defaultAdvisorRuntimeID: string
+  executionState: ExecutionState
   mission: MissionDraft
   onBack: () => void
   onConfirmPlan: (missionID: string) => Promise<PlanVersion>
   onEdit: () => void
   onGeneratePlan: (missionID: string, runtimeID: string) => Promise<PlanDraft>
+  onStartTaskRun: (
+    missionID: string,
+    taskID: string,
+    input: TaskRunInput
+  ) => Promise<void>
   onUpdatePlan: (missionID: string, proposal: PlanProposal) => Promise<PlanDraft>
   planState: PlanState
   runtimeProfiles: RuntimeProfile[]
@@ -712,6 +791,138 @@ function MissionOverview({
         planState={planState}
         runtimeProfiles={runtimeProfiles}
       />
+      {planState.current_version && (
+        <TaskExecutionPanel
+          copy={copy}
+          executionState={executionState}
+          missionID={mission.id}
+          onStart={onStartTaskRun}
+          runtimeProfiles={runtimeProfiles}
+        />
+      )}
+    </section>
+  )
+}
+
+function TaskExecutionPanel({
+  copy,
+  executionState,
+  missionID,
+  onStart,
+  runtimeProfiles
+}: {
+  copy: Copy
+  executionState: ExecutionState
+  missionID: string
+  onStart: (missionID: string, taskID: string, input: TaskRunInput) => Promise<void>
+  runtimeProfiles: RuntimeProfile[]
+}): React.JSX.Element {
+  const availableRuntimes = runtimeProfiles.filter(
+    (profile) => profile.enabled && profile.available
+  )
+  const [runtimeIDs, setRuntimeIDs] = useState<Record<string, string>>({})
+  const [runningTaskID, setRunningTaskID] = useState('')
+  const [error, setError] = useState('')
+
+  const execute = async (taskID: string): Promise<void> => {
+    const runtimeID = runtimeIDs[taskID] ?? availableRuntimes[0]?.id
+    if (!runtimeID) {
+      setError(copy.executionFailed)
+      return
+    }
+    setRunningTaskID(taskID)
+    setError('')
+    try {
+      await onStart(missionID, taskID, { runtime_id: runtimeID })
+    } catch {
+      setError(copy.executionFailed)
+    } finally {
+      setRunningTaskID('')
+    }
+  }
+
+  return (
+    <section className="panel execution-panel">
+      <div className="panel-title">
+        <h2>{copy.taskExecution}</h2>
+        <Activity aria-hidden="true" size={18} />
+      </div>
+      <div className="task-list">
+        {executionState.tasks.map((task) => {
+          const run = [...executionState.runs]
+            .reverse()
+            .find((item) => item.task_id === task.id)
+          const status =
+            copy.taskStatuses[task.status as keyof typeof copy.taskStatuses] ??
+            task.status
+          return (
+            <article className="task-card" key={task.id}>
+              <div className="task-card-heading">
+                <div>
+                  <strong>{task.title}</strong>
+                  <span>{copy.roles[task.role]}</span>
+                </div>
+                <span className={`task-status task-status-${task.status}`}>{status}</span>
+              </div>
+              <p>{task.objective}</p>
+              {run && (
+                <dl className="run-summary">
+                  {run.progress_summary && (
+                    <div>
+                      <dt>{copy.progress}</dt>
+                      <dd>{run.progress_summary}</dd>
+                    </div>
+                  )}
+                  {run.current_activity && (
+                    <div>
+                      <dt>{copy.currentActivity}</dt>
+                      <dd>{run.current_activity}</dd>
+                    </div>
+                  )}
+                  {run.report && (
+                    <div>
+                      <dt>{copy.executionReport}</dt>
+                      <dd>{run.report.summary}</dd>
+                    </div>
+                  )}
+                </dl>
+              )}
+              {task.status === 'ready' && (
+                <div className="task-actions">
+                  <label>
+                    <span>{copy.executionRuntime}</span>
+                    <select
+                      aria-label={`${task.title} · ${copy.executionRuntime}`}
+                      onChange={(event) =>
+                        setRuntimeIDs((current) => ({
+                          ...current,
+                          [task.id]: event.target.value
+                        }))
+                      }
+                      value={runtimeIDs[task.id] ?? availableRuntimes[0]?.id ?? ''}
+                    >
+                      {availableRuntimes.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.display_name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    className="primary-button"
+                    disabled={runningTaskID === task.id}
+                    onClick={() => void execute(task.id)}
+                    type="button"
+                  >
+                    {runningTaskID === task.id ? copy.executingTask : copy.executeTask}
+                  </button>
+                </div>
+              )}
+            </article>
+          )
+        })}
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
     </section>
   )
 }

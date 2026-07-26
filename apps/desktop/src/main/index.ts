@@ -5,7 +5,8 @@ import { KernelClient, KernelSupervisor } from './kernel'
 import type {
   MissionDraftInput,
   PlanProposal,
-  SettingsSnapshot
+  SettingsSnapshot,
+  TaskRunInput
 } from '../shared/contracts'
 
 const kernelURL = process.env.COLLIE_KERNEL_URL ?? 'http://127.0.0.1:17400'
@@ -83,6 +84,14 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle('kernel:confirm-plan', (_event, missionID: string) =>
     client.confirmPlan(missionID)
+  )
+  ipcMain.handle(
+    'kernel:start-task-run',
+    (_event, taskID: string, input: TaskRunInput) => client.startTaskRun(taskID, input)
+  )
+  ipcMain.handle(
+    'kernel:get-execution-state',
+    (_event, missionID: string) => client.getExecutionState(missionID)
   )
 
   createWindow()
