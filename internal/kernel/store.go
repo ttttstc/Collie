@@ -95,6 +95,7 @@ func (s *Store) initialize() error {
 			objective TEXT NOT NULL,
 			scope TEXT NOT NULL,
 			status TEXT NOT NULL,
+			data_origin TEXT NOT NULL DEFAULT 'formal',
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		)`,
@@ -317,6 +318,19 @@ func (s *Store) initialize() error {
 			relation_type TEXT NOT NULL,
 			reason TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS completion_reports (
+			mission_id TEXT PRIMARY KEY REFERENCES missions(id) ON DELETE CASCADE,
+			report_json TEXT NOT NULL,
+			generated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS demo_bootstraps (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL UNIQUE REFERENCES missions(id) ON DELETE CASCADE,
+			source TEXT NOT NULL,
+			status TEXT NOT NULL,
+			injections_json TEXT NOT NULL,
+			loaded_at TEXT NOT NULL
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {
@@ -331,6 +345,13 @@ func (s *Store) initialize() error {
 		return err
 	}
 	if err := s.ensureColumn("tasks", "current", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(
+		"missions",
+		"data_origin",
+		"TEXT NOT NULL DEFAULT 'formal'",
+	); err != nil {
 		return err
 	}
 	if err := s.ensureColumn("tasks", "logical_id", "TEXT NOT NULL DEFAULT ''"); err != nil {

@@ -20,6 +20,8 @@ import type {
   AcceptanceState,
   ChangeProposal,
   ChangeState,
+  CompletionReport,
+  DemoScenario,
   EvidenceInput,
   GateDecisionInput,
   GitHubEvidenceInput,
@@ -104,6 +106,9 @@ interface AppProps {
   onRunRecover: (runID: string, input: RunRecoveryInput) => Promise<RunRecord>
   onRunSupplement?: (runID: string, content: string) => Promise<void>
   onSettingsChange: (settings: SettingsSnapshot) => void | Promise<void>
+  onDemoLoad?: () => Promise<Bootstrap>
+  onDemoRun?: (missionID: string) => Promise<Bootstrap>
+  onDemoReset?: () => Promise<Bootstrap>
 }
 
 const messages = {
@@ -268,6 +273,39 @@ const messages = {
       proposed: '待确认',
       approved: '已批准',
       rejected: '已拒绝'
+    },
+    demoHeading: 'MVP 全链路演示',
+    demoDescription: '显式注入可重置 Mock 数据，与正式数据完全隔离。',
+    loadDemo: '加载演示数据',
+    runDemo: '自动跑通剩余流程',
+    resetDemo: '一键重置演示',
+    demoSource: '数据来源',
+    demoLoaded: '已停在计划变更确认前',
+    demoCompleted: '演示流程已完成',
+    completionReport: '完成报告',
+    objectiveResult: '目标结果',
+    planChanges: '计划变化',
+    executors: '执行者',
+    evidenceLabel: '证据',
+    remainingItems: '遗留事项',
+    noRemainingItems: '无',
+    mockApprovalMode: '模拟批准',
+    humanApprovalMode: '真人批准',
+    completedStatus: '已完成',
+    injectionLabels: {
+      runtime_profile: '运行时配置',
+      cli_availability: '命令行可用性',
+      multica_connection: 'MultiCA 连接',
+      mission_input: '目标输入',
+      evidence: '证据',
+      user_input: '人工输入',
+      approval: '审批结果'
+    },
+    runOutcomes: {
+      succeeded: '成功',
+      failed: '失败',
+      blocked: '阻塞',
+      cancelled: '已取消'
     },
     interventionKinds: {
       input_required: '执行需要输入',
@@ -462,6 +500,39 @@ const messages = {
       approved: 'Approved',
       rejected: 'Rejected'
     },
+    demoHeading: 'MVP end-to-end demo',
+    demoDescription: 'Explicit, resettable mock data isolated from formal data.',
+    loadDemo: 'Load demo data',
+    runDemo: 'Run remaining flow',
+    resetDemo: 'Reset demo',
+    demoSource: 'Data source',
+    demoLoaded: 'Paused before plan-change confirmation',
+    demoCompleted: 'Demo flow completed',
+    completionReport: 'Completion report',
+    objectiveResult: 'Objective result',
+    planChanges: 'Plan changes',
+    executors: 'Executors',
+    evidenceLabel: 'Evidence',
+    remainingItems: 'Remaining items',
+    noRemainingItems: 'None',
+    mockApprovalMode: 'Mock approval',
+    humanApprovalMode: 'Human approval',
+    completedStatus: 'Completed',
+    injectionLabels: {
+      runtime_profile: 'Runtime profile',
+      cli_availability: 'CLI availability',
+      multica_connection: 'MultiCA connection',
+      mission_input: 'Mission input',
+      evidence: 'Evidence',
+      user_input: 'Human input',
+      approval: 'Approval result'
+    },
+    runOutcomes: {
+      succeeded: 'Succeeded',
+      failed: 'Failed',
+      blocked: 'Blocked',
+      cancelled: 'Cancelled'
+    },
     interventionKinds: {
       input_required: 'Input required',
       run_blocked: 'Execution blocked',
@@ -520,7 +591,10 @@ export function App({
   onRunRecover,
   onRunSupplement,
   onTaskRunStart,
-  onSettingsChange
+  onSettingsChange,
+  onDemoLoad,
+  onDemoRun,
+  onDemoReset
 }: AppProps): React.JSX.Element {
   const [settings, setSettings] = useState(initialBootstrap.settings)
   const [missions, setMissions] = useState(initialBootstrap.missions)
@@ -536,6 +610,12 @@ export function App({
   )
   const [executionResources, setExecutionResources] = useState(
     initialBootstrap.execution_resources ?? []
+  )
+  const [completionReports, setCompletionReports] = useState(
+    initialBootstrap.completion_reports ?? {}
+  )
+  const [demoScenarios, setDemoScenarios] = useState(
+    initialBootstrap.demo_scenarios ?? []
   )
   const [selectedMission, setSelectedMission] = useState<MissionDraft | null>(null)
   const [view, setView] = useState<View>('missions')
@@ -561,6 +641,24 @@ export function App({
         setExecutionResources(await onExecutionResourcesGet())
       }
     })
+  }
+
+  const applyBootstrap = (bootstrap: Bootstrap): void => {
+    setSettings(bootstrap.settings)
+    setMissions(bootstrap.missions)
+    setPlanStates(bootstrap.plan_states)
+    setExecutionStates(bootstrap.execution_states)
+    setAcceptanceStates(bootstrap.acceptance_states ?? {})
+    setChangeStates(bootstrap.change_states ?? {})
+    setCompletionReports(bootstrap.completion_reports ?? {})
+    setDemoScenarios(bootstrap.demo_scenarios ?? [])
+    setExecutionResources(bootstrap.execution_resources ?? [])
+    const selectedID = selectedMission?.id
+    setSelectedMission(
+      selectedID
+        ? bootstrap.missions.find((mission) => mission.id === selectedID) ?? null
+        : null
+    )
   }
 
   const switchLanguage = (): void => {
@@ -945,6 +1043,15 @@ export function App({
         </section>
 
         <div className="content-grid">
+          <DemoPanel
+            copy={copy}
+            onLoad={onDemoLoad ? async () => applyBootstrap(await onDemoLoad()) : undefined}
+            onReset={onDemoReset ? async () => applyBootstrap(await onDemoReset()) : undefined}
+            onRun={onDemoRun ? async (missionID) => applyBootstrap(
+              await onDemoRun(missionID)
+            ) : undefined}
+            scenario={demoScenarios[0]}
+          />
           {missions.length === 0 ? (
             <section className="panel empty-panel">
               <div className="empty-icon" aria-hidden="true">
@@ -1080,6 +1187,7 @@ export function App({
             onWorkpadUpdate={updateWorkpad}
             onRunCancel={cancelRun}
             onRunSupplement={onRunSupplement}
+            completionReport={completionReports[selectedMission.id]}
           />
         )}
 
@@ -1386,6 +1494,7 @@ function MissionForm({
 function MissionOverview({
   acceptanceState,
   changeState,
+  completionReport,
   copy,
   defaultAdvisorRuntimeID,
   executionResources,
@@ -1410,6 +1519,7 @@ function MissionOverview({
 }: {
   acceptanceState: AcceptanceState
   changeState: ChangeState
+  completionReport?: CompletionReport
   copy: Copy
   defaultAdvisorRuntimeID: string
   executionResources: ExecutionResource[]
@@ -1474,7 +1584,11 @@ function MissionOverview({
       </div>
       <div className="panel mission-overview">
         <span className="draft-badge">
-          {mission.status === 'planned' ? copy.plannedStatus : copy.draftStatus}
+          {mission.status === 'completed'
+            ? copy.completedStatus
+            : mission.status === 'planned'
+              ? copy.plannedStatus
+              : copy.draftStatus}
         </span>
         <h2>{mission.title}</h2>
         <dl>
@@ -1550,7 +1664,11 @@ function MissionOverview({
             onEvidenceAdd={onEvidenceAdd}
             onGateDecide={onGateDecide}
             onGitHubEvidenceImport={onGitHubEvidenceImport}
+            mockEnabled={mission.data_origin === 'mock_bootstrap'}
           />
+          {completionReport && (
+            <CompletionReportPanel copy={copy} report={completionReport} />
+          )}
         </>
       )}
     </section>
@@ -1951,6 +2069,7 @@ function AcceptancePanel({
   copy,
   executionState,
   missionID,
+  mockEnabled,
   onEvidenceAdd,
   onGateDecide,
   onGitHubEvidenceImport
@@ -1959,6 +2078,7 @@ function AcceptancePanel({
   copy: Copy
   executionState: ExecutionState
   missionID: string
+  mockEnabled: boolean
   onEvidenceAdd: (missionID: string, input: EvidenceInput) => Promise<void>
   onGateDecide: (
     missionID: string,
@@ -1976,7 +2096,7 @@ function AcceptancePanel({
   const [taskID, setTaskID] = useState(defaultTask?.id ?? '')
   const [pullURLs, setPullURLs] = useState<Record<string, string>>({})
   const [notes, setNotes] = useState<Record<string, string>>({})
-  const [mockDecision, setMockDecision] = useState(true)
+  const [mockDecision, setMockDecision] = useState(mockEnabled)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
 
@@ -2039,7 +2159,7 @@ function AcceptancePanel({
             <div className="evidence-actions">
               <button
                 className="secondary-button"
-                disabled={!taskID || busy !== ''}
+                disabled={!mockEnabled || !taskID || busy !== ''}
                 onClick={() => void runAction(`test-${item.requirement.id}`, () =>
                   onEvidenceAdd(missionID, {
                     task_id: taskID,
@@ -2085,6 +2205,7 @@ function AcceptancePanel({
       <label className="checkbox-row demo-approval">
         <input
           checked={mockDecision}
+          disabled={!mockEnabled}
           onChange={(event) => setMockDecision(event.target.checked)}
           type="checkbox"
         />
@@ -3059,6 +3180,153 @@ function SettingsPanel({
   )
 }
 
+function DemoPanel({
+  copy,
+  onLoad,
+  onReset,
+  onRun,
+  scenario
+}: {
+  copy: Copy
+  onLoad?: () => Promise<void>
+  onReset?: () => Promise<void>
+  onRun?: (missionID: string) => Promise<void>
+  scenario?: DemoScenario
+}): React.JSX.Element {
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const action = async (name: string, run?: () => Promise<void>): Promise<void> => {
+    if (!run) return
+    setBusy(name)
+    setError('')
+    try {
+      await run()
+    } catch {
+      setError(copy.executionFailed)
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <section className="panel demo-panel">
+      <div className="panel-title">
+        <div>
+          <h2>{copy.demoHeading}</h2>
+          <span>{copy.demoDescription}</span>
+        </div>
+        {scenario && (
+          <span className="draft-badge">
+            {scenario.status === 'completed' ? copy.demoCompleted : copy.demoLoaded}
+          </span>
+        )}
+      </div>
+      {scenario && (
+        <>
+          <p><strong>{copy.demoSource}：</strong>{scenario.source}</p>
+          <div className="demo-injections">
+            {scenario.injections.map((item) => (
+              <span key={item}>
+                {copy.injectionLabels[item as keyof typeof copy.injectionLabels] ?? item}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="form-actions">
+        <button
+          className="secondary-button"
+          disabled={busy !== ''}
+          onClick={() => void action('load', onLoad)}
+          type="button"
+        >
+          {copy.loadDemo}
+        </button>
+        {scenario && scenario.status !== 'completed' && (
+          <button
+            className="primary-button"
+            disabled={busy !== ''}
+            onClick={() => void action('run', () => onRun?.(scenario.mission_id) ??
+              Promise.resolve())}
+            type="button"
+          >
+            {copy.runDemo}
+          </button>
+        )}
+        {scenario && (
+          <button
+            className="secondary-button"
+            disabled={busy !== ''}
+            onClick={() => void action('reset', onReset)}
+            type="button"
+          >
+            {copy.resetDemo}
+          </button>
+        )}
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </section>
+  )
+}
+
+function CompletionReportPanel({
+  copy,
+  report
+}: {
+  copy: Copy
+  report: CompletionReport
+}): React.JSX.Element {
+  return (
+    <section className="panel completion-report">
+      <div className="panel-title">
+        <div>
+          <h2>{copy.completionReport}</h2>
+          <span>
+            {report.approval_mode === 'mock'
+              ? copy.mockApprovalMode
+              : copy.humanApprovalMode}
+          </span>
+        </div>
+        <CheckCircle2 aria-hidden="true" size={18} />
+      </div>
+      <dl>
+        <div>
+          <dt>{copy.objectiveResult}</dt>
+          <dd>{report.objective_result}</dd>
+        </div>
+        <div>
+          <dt>{copy.planChanges}</dt>
+          <dd>{report.plan_changes.join('；') || copy.noRemainingItems}</dd>
+        </div>
+        <div>
+          <dt>{copy.executors}</dt>
+          <dd>
+            {report.executors.map((item) =>
+              `${
+                item.type === 'local_cli'
+                  ? copy.directCLI
+                  : item.type === 'multica_agent'
+                    ? copy.multiCAAgent
+                    : copy.multiCASquad
+              } · ${item.executor_id} · ${
+                copy.runOutcomes[item.outcome as keyof typeof copy.runOutcomes] ??
+                item.outcome
+              }`
+            ).join('；')}
+          </dd>
+        </div>
+        <div>
+          <dt>{copy.evidenceLabel}</dt>
+          <dd>{report.evidence.map((item) => item.summary).join('；')}</dd>
+        </div>
+        <div>
+          <dt>{copy.remainingItems}</dt>
+          <dd>{report.remaining_items.join('；') || copy.noRemainingItems}</dd>
+        </div>
+      </dl>
+    </section>
+  )
+}
+
 function MissionListRow({
   acceptanceState,
   copy,
@@ -3106,7 +3374,11 @@ function MissionListRow({
         <strong>{accepted}/{requirements.length}</strong>
       </span>
       <span className="draft-badge">
-        {mission.status === 'planned' ? copy.plannedStatus : copy.draftStatus}
+        {mission.status === 'completed'
+          ? copy.completedStatus
+          : mission.status === 'planned'
+            ? copy.plannedStatus
+            : copy.draftStatus}
       </span>
       <ChevronRight aria-hidden="true" size={16} />
     </button>

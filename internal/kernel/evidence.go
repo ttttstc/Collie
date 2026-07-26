@@ -359,6 +359,20 @@ func (s *Store) DecideGate(gateID string, input GateDecisionInput) (GateDecision
 	if err != nil {
 		return GateDecision{}, err
 	}
+	if input.Mock {
+		var demoCount int
+		if err := s.db.QueryRow(
+			`SELECT COUNT(*) FROM demo_bootstraps WHERE mission_id = ?`,
+			gate.MissionID,
+		).Scan(&demoCount); err != nil {
+			return GateDecision{}, err
+		}
+		if demoCount != 1 {
+			return GateDecision{}, errors.New(
+				"mock approval is only available for an explicit demo mission",
+			)
+		}
+	}
 	if gate.Status != "awaiting_approval" {
 		return GateDecision{}, errors.New("gate is not awaiting approval")
 	}
@@ -413,6 +427,9 @@ func (s *Store) DecideGate(gateID string, input GateDecisionInput) (GateDecision
 	}
 	if gateStatus == "passed" {
 		if err := s.unlockSatisfiedDependencies(gate.MissionID); err != nil {
+			return GateDecision{}, err
+		}
+		if _, err := s.RefreshMissionCompletion(gate.MissionID); err != nil {
 			return GateDecision{}, err
 		}
 	}

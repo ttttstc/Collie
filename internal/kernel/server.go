@@ -25,15 +25,17 @@ type KernelInfo struct {
 
 // Bootstrap is the desktop's initial authoritative snapshot.
 type Bootstrap struct {
-	Settings           Settings                   `json:"settings"`
-	Kernel             KernelInfo                 `json:"kernel"`
-	Missions           []MissionDraft             `json:"missions"`
-	RuntimeProfiles    []RuntimeProfile           `json:"runtime_profiles"`
-	ExecutionResources []ExecutionResource        `json:"execution_resources"`
-	PlanStates         map[string]PlanState       `json:"plan_states"`
-	ExecutionStates    map[string]ExecutionState  `json:"execution_states"`
-	AcceptanceStates   map[string]AcceptanceState `json:"acceptance_states"`
-	ChangeStates       map[string]ChangeState     `json:"change_states"`
+	Settings           Settings                    `json:"settings"`
+	Kernel             KernelInfo                  `json:"kernel"`
+	Missions           []MissionDraft              `json:"missions"`
+	RuntimeProfiles    []RuntimeProfile            `json:"runtime_profiles"`
+	ExecutionResources []ExecutionResource         `json:"execution_resources"`
+	PlanStates         map[string]PlanState        `json:"plan_states"`
+	ExecutionStates    map[string]ExecutionState   `json:"execution_states"`
+	AcceptanceStates   map[string]AcceptanceState  `json:"acceptance_states"`
+	ChangeStates       map[string]ChangeState      `json:"change_states"`
+	CompletionReports  map[string]CompletionReport `json:"completion_reports"`
+	DemoScenarios      []DemoScenario              `json:"demo_scenarios"`
 }
 
 // Server exposes the Kernel's local HTTP interface.
@@ -147,6 +149,12 @@ func (s *Server) Handler() http.Handler {
 		"POST /api/change-proposals/{proposalID}/decisions",
 		s.decideChangeProposal,
 	)
+	mux.HandleFunc("POST /api/demo/bootstrap", s.loadDemoScenario)
+	mux.HandleFunc("DELETE /api/demo/bootstrap", s.resetDemoScenario)
+	mux.HandleFunc(
+		"POST /api/demo/{missionID}/run",
+		s.runDemoScenario,
+	)
 	return mux
 }
 
@@ -180,6 +188,7 @@ func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 	executionStates := make(map[string]ExecutionState, len(missions))
 	acceptanceStates := make(map[string]AcceptanceState, len(missions))
 	changeStates := make(map[string]ChangeState, len(missions))
+	completionReports := make(map[string]CompletionReport, len(missions))
 	for _, mission := range missions {
 		state, err := s.store.GetPlanState(mission.ID)
 		if err != nil {
@@ -205,6 +214,19 @@ func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		changeStates[mission.ID] = changeState
+		report, err := s.store.GetCompletionReport(mission.ID)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if report != nil {
+			completionReports[mission.ID] = *report
+		}
+	}
+	demoScenarios, err := s.store.ListDemoScenarios()
+	if err != nil {
+		writeError(writer, err)
+		return
 	}
 	writeJSON(writer, http.StatusOK, Bootstrap{
 		Settings: settings,
@@ -219,7 +241,35 @@ func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 		ExecutionStates:    executionStates,
 		AcceptanceStates:   acceptanceStates,
 		ChangeStates:       changeStates,
+		CompletionReports:  completionReports,
+		DemoScenarios:      demoScenarios,
 	})
+}
+
+func (s *Server) loadDemoScenario(writer http.ResponseWriter, _ *http.Request) {
+	scenario, err := s.store.LoadDemoScenario()
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusCreated, scenario)
+}
+
+func (s *Server) resetDemoScenario(writer http.ResponseWriter, _ *http.Request) {
+	if err := s.store.ResetDemoScenario(); err != nil {
+		writeError(writer, err)
+		return
+	}
+	writer.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) runDemoScenario(writer http.ResponseWriter, request *http.Request) {
+	scenario, err := s.store.RunDemoScenario(request.PathValue("missionID"))
+	if err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(writer, http.StatusOK, scenario)
 }
 
 func (s *Server) updateSettings(writer http.ResponseWriter, request *http.Request) {

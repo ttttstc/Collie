@@ -28,6 +28,7 @@ type MissionDraft struct {
 	CompletionRequirements []CompletionRequirement `json:"completion_requirements"`
 	AdvisorRuntimeID       string                  `json:"advisor_runtime_id,omitempty"`
 	Status                 string                  `json:"status"`
+	DataOrigin             string                  `json:"data_origin"`
 	CreatedAt              string                  `json:"created_at"`
 	UpdatedAt              string                  `json:"updated_at"`
 }
@@ -64,6 +65,7 @@ func (s *Store) CreateMissionDraft(input MissionDraftInput) (MissionDraft, error
 		Scope:       input.Scope,
 		Constraints: append([]string(nil), input.Constraints...),
 		Status:      "draft",
+		DataOrigin:  "formal",
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
@@ -84,13 +86,15 @@ func (s *Store) CreateMissionDraft(input MissionDraftInput) (MissionDraft, error
 	}
 	defer transaction.Rollback()
 	if _, err := transaction.Exec(
-		`INSERT INTO missions (id, title, objective, scope, status, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO missions
+		 (id, title, objective, scope, status, data_origin, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		mission.ID,
 		mission.Title,
 		mission.Objective,
 		mission.Scope,
 		mission.Status,
+		mission.DataOrigin,
 		mission.CreatedAt,
 		mission.UpdatedAt,
 	); err != nil {
@@ -137,7 +141,7 @@ func (s *Store) CreateMissionDraft(input MissionDraftInput) (MissionDraft, error
 func (s *Store) GetMissionDraft(id string) (MissionDraft, error) {
 	var mission MissionDraft
 	err := s.db.QueryRow(
-		`SELECT id, title, objective, scope, status, created_at, updated_at
+		`SELECT id, title, objective, scope, status, data_origin, created_at, updated_at
 		 FROM missions WHERE id = ?`,
 		id,
 	).Scan(
@@ -146,6 +150,7 @@ func (s *Store) GetMissionDraft(id string) (MissionDraft, error) {
 		&mission.Objective,
 		&mission.Scope,
 		&mission.Status,
+		&mission.DataOrigin,
 		&mission.CreatedAt,
 		&mission.UpdatedAt,
 	)
@@ -261,7 +266,7 @@ func (s *Store) UpdateMissionDraft(id string, input MissionDraftInput) (MissionD
 // ListMissionDrafts returns current drafts with their complete user-owned content.
 func (s *Store) ListMissionDrafts() ([]MissionDraft, error) {
 	rows, err := s.db.Query(
-		`SELECT id, title, objective, scope, status, created_at, updated_at
+		`SELECT id, title, objective, scope, status, data_origin, created_at, updated_at
 		 FROM missions
 		 ORDER BY updated_at DESC, id`,
 	)
@@ -277,6 +282,7 @@ func (s *Store) ListMissionDrafts() ([]MissionDraft, error) {
 			&mission.Objective,
 			&mission.Scope,
 			&mission.Status,
+			&mission.DataOrigin,
 			&mission.CreatedAt,
 			&mission.UpdatedAt,
 		); err != nil {

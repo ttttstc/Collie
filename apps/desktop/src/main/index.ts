@@ -158,6 +158,11 @@ app.whenReady().then(async () => {
       actor: string
     ) => client.decideChangeProposal(proposalID, decision, actor)
   )
+  ipcMain.handle('kernel:load-demo-scenario', () => client.loadDemoScenario())
+  ipcMain.handle('kernel:run-demo-scenario', (_event, missionID: string) =>
+    client.runDemoScenario(missionID)
+  )
+  ipcMain.handle('kernel:reset-demo-scenario', () => client.resetDemoScenario())
 
   createWindow()
   app.on('activate', () => {

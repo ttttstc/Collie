@@ -23,6 +23,8 @@ export interface Bootstrap {
   execution_states: Record<string, ExecutionState>
   acceptance_states?: Record<string, AcceptanceState>
   change_states?: Record<string, ChangeState>
+  completion_reports?: Record<string, CompletionReport>
+  demo_scenarios?: DemoScenario[]
 }
 
 export interface CompletionRequirement {
@@ -38,7 +40,8 @@ export interface MissionDraft {
   constraints: string[]
   completion_requirements: CompletionRequirement[]
   advisor_runtime_id?: string
-  status: 'draft' | 'planned'
+  status: 'draft' | 'planned' | 'completed'
+  data_origin?: 'formal' | 'mock_bootstrap'
   created_at: string
   updated_at: string
 }
@@ -380,6 +383,34 @@ export interface TaskChangeRelation {
 export interface ChangeState {
   proposals: ChangeProposal[]
   relations: TaskChangeRelation[]
+}
+
+export interface CompletionExecutor {
+  type: 'local_cli' | 'multica_agent' | 'multica_squad'
+  executor_id: string
+  run_id: string
+  outcome: string
+}
+
+export interface CompletionReport {
+  mission_id: string
+  objective_result: string
+  plan_changes: string[]
+  executors: CompletionExecutor[]
+  evidence: EvidenceReference[]
+  remaining_items: string[]
+  approval_mode: 'human' | 'mock'
+  generated_at: string
+}
+
+export interface DemoScenario {
+  id: string
+  mission_id: string
+  source: string
+  status: 'awaiting_change_approval' | 'completed'
+  injections: string[]
+  loaded_at: string
+  report?: CompletionReport
 }
 
 export interface MissionDraftInput {

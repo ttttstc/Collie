@@ -157,6 +157,21 @@ async function start(): Promise<void> {
     if (!window.collie) throw new Error('Kernel bridge unavailable')
     return window.collie.decideChangeProposal(proposalID, decision, actor)
   }
+  const loadDemo = async (): Promise<Bootstrap> => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    await window.collie.loadDemoScenario()
+    return window.collie.getBootstrap()
+  }
+  const runDemo = async (missionID: string): Promise<Bootstrap> => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    await window.collie.runDemoScenario(missionID)
+    return window.collie.getBootstrap()
+  }
+  const resetDemo = async (): Promise<Bootstrap> => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    await window.collie.resetDemoScenario()
+    return window.collie.getBootstrap()
+  }
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
@@ -182,6 +197,9 @@ async function start(): Promise<void> {
         onRunRecover={recoverRun}
         onRunSupplement={supplementRun}
         onSettingsChange={updateSettings}
+        onDemoLoad={loadDemo}
+        onDemoRun={runDemo}
+        onDemoReset={resetDemo}
       />
     </StrictMode>
   )

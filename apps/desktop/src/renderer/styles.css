@@ -1456,6 +1456,57 @@ select:focus-visible {
   font-size: 12px;
 }
 
+.demo-panel {
+  grid-column: 1 / -1;
+  border-color: #fed7aa;
+  background: #fffaf5;
+}
+
+.demo-panel p {
+  margin: 12px 0 8px;
+  color: #57534e;
+  font-size: 12px;
+}
+
+.demo-injections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.demo-injections span {
+  border-radius: 999px;
+  background: #ffedd5;
+  color: #9a3412;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.completion-report {
+  border-color: #bbf7d0;
+  background: #f7fff9;
+}
+
+.completion-report dl {
+  display: grid;
+  gap: 12px;
+}
+
+.completion-report dl > div {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 12px;
+}
+
+.completion-report dt {
+  color: #78716c;
+  font-size: 12px;
+}
+
+.completion-report dd {
+  margin: 0;
+}
+
 .gate-card {
   display: grid;
   grid-template-columns: minmax(160px, 1fr) minmax(180px, 1fr) auto;

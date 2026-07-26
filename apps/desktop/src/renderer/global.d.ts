@@ -3,6 +3,7 @@ import type {
   AcceptanceState,
   ChangeProposal,
   ChangeState,
+  DemoScenario,
   EvidenceInput,
   EvidenceReference,
   GateDecision,
@@ -63,6 +64,9 @@ declare global {
         decision: 'approved' | 'rejected',
         actor: string
       ): Promise<PlanVersion | { status: 'rejected' }>
+      loadDemoScenario(): Promise<DemoScenario>
+      runDemoScenario(missionID: string): Promise<DemoScenario>
+      resetDemoScenario(): Promise<void>
     }
   }
 }

@@ -61,5 +61,9 @@ contextBridge.exposeInMainWorld('collie', {
     actor: string
   ) => ipcRenderer.invoke(
     'kernel:decide-change-proposal', proposalID, decision, actor
-  )
+  ),
+  loadDemoScenario: () => ipcRenderer.invoke('kernel:load-demo-scenario'),
+  runDemoScenario: (missionID: string) =>
+    ipcRenderer.invoke('kernel:run-demo-scenario', missionID),
+  resetDemoScenario: () => ipcRenderer.invoke('kernel:reset-demo-scenario')
 })

@@ -5,6 +5,7 @@ import type {
   AcceptanceState,
   ChangeProposal,
   ChangeState,
+  DemoScenario,
   EvidenceInput,
   EvidenceReference,
   GateDecision,
@@ -197,6 +198,21 @@ export class KernelClient {
         body: JSON.stringify({ decision, actor })
       }
     )
+  }
+
+  async loadDemoScenario(): Promise<DemoScenario> {
+    return this.request<DemoScenario>('/api/demo/bootstrap', { method: 'POST' })
+  }
+
+  async runDemoScenario(missionID: string): Promise<DemoScenario> {
+    return this.request<DemoScenario>(
+      `/api/demo/${encodeURIComponent(missionID)}/run`,
+      { method: 'POST' }
+    )
+  }
+
+  async resetDemoScenario(): Promise<void> {
+    await this.request('/api/demo/bootstrap', { method: 'DELETE' })
   }
 
   async updateExecutionWorkpad(

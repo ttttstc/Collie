@@ -957,6 +957,7 @@ test('用户补充证据后通过显式模拟里程碑审批', async () => {
     constraints: [],
     completion_requirements: [{ id: 'requirement-1', description: '目标测试通过' }],
     status: 'planned' as const,
+    data_origin: 'mock_bootstrap' as const,
     created_at: '2026-07-27T00:00:00Z',
     updated_at: '2026-07-27T00:00:00Z'
   }
@@ -1435,4 +1436,190 @@ test('用户审阅 Change Proposal 后人工发布计划版本 2', async () => {
   expect(decide).toHaveBeenCalledWith('change-1', 'approved', '目标负责人')
   expect(await screen.findByText('已批准')).toBeInTheDocument()
   expect(screen.getByText('已发布计划版本 2')).toBeInTheDocument()
+})
+
+test('用户加载隔离演示数据并自动跑通到完成报告', async () => {
+  const user = userEvent.setup()
+  const mission = {
+    id: 'mission-demo',
+    title: 'Collie 桌面端 MVP 演示',
+    objective: '跑通完整交付链路',
+    scope: '可重置演示',
+    constraints: ['不得进入正式数据'],
+    completion_requirements: [
+      { id: 'requirement-demo', description: '完整链路通过' }
+    ],
+    status: 'planned' as const,
+    data_origin: 'mock_bootstrap' as const,
+    created_at: '2026-07-27T00:00:00Z',
+    updated_at: '2026-07-27T00:00:00Z'
+  }
+  const proposal = {
+    summary: '双执行器交付',
+    stages: [{
+      id: 'delivery',
+      title: '交付与验证',
+      objective: '完成交付',
+      tasks: [{
+        id: 'direct-cli',
+        title: '直接 CLI 实现',
+        objective: '完成实现',
+        role: 'implementation' as const,
+        depends_on: []
+      }]
+    }],
+    acceptance_plan: {
+      checks: [{
+        requirement_id: 'requirement-demo',
+        verification_method: '运行测试',
+        required_evidence: '测试结果'
+      }],
+      gates: [{
+        id: 'final',
+        title: '最终人工验收',
+        after_stage_id: 'delivery',
+        approver: '目标负责人',
+        final: true
+      }]
+    }
+  }
+  const task = {
+    id: 'plan-demo__direct-cli',
+    mission_id: mission.id,
+    plan_id: 'plan-demo',
+    plan_version: 1,
+    stage_id: 'delivery',
+    title: '直接 CLI 实现',
+    objective: '完成实现',
+    role: 'implementation' as const,
+    depends_on: [],
+    status: 'needs_attention',
+    revision: 1
+  }
+  const scenario = {
+    id: 'demo-1',
+    mission_id: mission.id,
+    source: 'collie-mvp-e2e-v1',
+    status: 'awaiting_change_approval' as const,
+    injections: [
+      'runtime_profile', 'cli_availability', 'multica_connection',
+      'mission_input', 'evidence', 'user_input', 'approval'
+    ],
+    loaded_at: '2026-07-27T00:00:00Z'
+  }
+  const planState = {
+    draft: null,
+    current_version: {
+      id: 'plan-demo',
+      mission_id: mission.id,
+      version: 1,
+      advisor_runtime_id: 'codex-default',
+      status: 'published' as const,
+      proposal,
+      published_at: '2026-07-27T00:00:00Z'
+    }
+  }
+  const loaded = {
+    settings: {
+      language: 'zh-CN' as const,
+      stop_kernel_on_exit: false,
+      default_advisor_runtime_id: 'codex-default'
+    },
+    kernel: { status: 'running', launch_count: 1 },
+    missions: [mission],
+    runtime_profiles: [],
+    execution_resources: [],
+    plan_states: { [mission.id]: planState },
+    execution_states: {
+      [mission.id]: {
+        tasks: [task],
+        runs: [],
+        interventions: [{
+          id: 'intervention-demo',
+          mission_id: mission.id,
+          task_id: task.id,
+          run_id: 'run-demo',
+          kind: 'run_failed',
+          status: 'open' as const,
+          detail: '流水线证据缺失',
+          created_at: '2026-07-27T00:00:00Z'
+        }]
+      }
+    },
+    acceptance_states: {
+      [mission.id]: { requirements: [], gates: [], decisions: [] }
+    },
+    change_states: {
+      [mission.id]: { proposals: [], relations: [] }
+    },
+    completion_reports: {},
+    demo_scenarios: [scenario]
+  }
+  const report = {
+    mission_id: mission.id,
+    objective_result: '所有完成要求、有效证据与最终验收均已满足',
+    plan_changes: ['增加 MultiCA 复验'],
+    executors: [{
+      type: 'local_cli' as const,
+      executor_id: 'codex-default',
+      run_id: 'run-demo',
+      outcome: 'succeeded'
+    }],
+    evidence: [],
+    remaining_items: [],
+    approval_mode: 'mock' as const,
+    generated_at: '2026-07-27T00:02:00Z'
+  }
+  const completed = {
+    ...loaded,
+    missions: [{ ...mission, status: 'completed' as const }],
+    execution_states: {
+      [mission.id]: {
+        tasks: [{ ...task, status: 'passed' }],
+        runs: [],
+        interventions: []
+      }
+    },
+    completion_reports: { [mission.id]: report },
+    demo_scenarios: [{ ...scenario, status: 'completed' as const, report }]
+  }
+  const loadDemo = vi.fn().mockResolvedValue(loaded)
+  const runDemo = vi.fn().mockResolvedValue(completed)
+
+  render(
+    <App
+      initialBootstrap={{
+        ...loaded,
+        missions: [],
+        plan_states: {},
+        execution_states: {},
+        acceptance_states: {},
+        change_states: {},
+        demo_scenarios: []
+      }}
+      onDemoLoad={loadDemo}
+      onDemoRun={runDemo}
+      onExecutionStateGet={vi.fn()}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
+      onSettingsChange={vi.fn()}
+      onTaskRunStart={vi.fn()}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: '加载演示数据' }))
+  expect(await screen.findByText('已停在计划变更确认前')).toBeInTheDocument()
+  expect(screen.getByText('collie-mvp-e2e-v1')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '自动跑通剩余流程' }))
+  expect(runDemo).toHaveBeenCalledWith(mission.id)
+  expect(await screen.findByText('演示流程已完成')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /Collie 桌面端 MVP 演示/ }))
+  expect(screen.getByRole('heading', { name: '完成报告' })).toBeInTheDocument()
+  expect(screen.getByText('模拟批准')).toBeInTheDocument()
+  expect(screen.getByText(/所有完成要求、有效证据/)).toBeInTheDocument()
 })
