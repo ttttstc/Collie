@@ -17,6 +17,10 @@ import { useState, type FormEvent } from 'react'
 
 import type {
   Bootstrap,
+  AcceptanceState,
+  EvidenceInput,
+  GateDecisionInput,
+  GitHubEvidenceInput,
   ExecutionResource,
   ExecutionState,
   ExecutionWorkpad,
@@ -37,7 +41,11 @@ import type {
 import './styles.css'
 
 export type {
+  AcceptanceState,
   Bootstrap,
+  EvidenceInput,
+  GateDecisionInput,
+  GitHubEvidenceInput,
   ExecutionWorkpad,
   Language,
   MissionDraft,
@@ -62,6 +70,13 @@ interface AppProps {
   onPlanConfirm: (missionID: string) => Promise<PlanVersion>
   onTaskRunStart: (taskID: string, input: TaskRunInput) => Promise<RunRecord>
   onExecutionStateGet: (missionID: string) => Promise<ExecutionState>
+  onAcceptanceStateGet?: (missionID: string) => Promise<AcceptanceState>
+  onEvidenceAdd?: (missionID: string, input: EvidenceInput) => Promise<unknown>
+  onGitHubEvidenceImport?: (
+    missionID: string,
+    input: GitHubEvidenceInput
+  ) => Promise<unknown>
+  onGateDecide?: (gateID: string, input: GateDecisionInput) => Promise<unknown>
   onExecutionWorkpadUpdate?: (
     taskID: string,
     workpad: Pick<
@@ -179,6 +194,22 @@ const messages = {
     multiCATokenEnv: '令牌环境变量',
     multiCADemo: '启用演示连接',
     multiCADemoHint: '演示连接会生成清晰标记、可重置的本地数据。',
+    acceptanceHeading: '证据与里程碑验收',
+    evidenceSatisfied: '证据充分',
+    evidenceGap: '证据缺口',
+    addTestEvidence: '注入演示测试证据',
+    githubPR: 'GitHub PR 地址',
+    importEvidence: '导入 PR、审查与流水线证据',
+    gatePending: '等待任务与证据',
+    gateAwaiting: '等待人工审批',
+    gatePassed: '已通过',
+    gateRejected: '已拒绝',
+    approve: '批准',
+    conditionalApprove: '有条件批准',
+    reject: '拒绝',
+    approvalNote: '审批说明',
+    demoApproval: '演示审批（明确标记为模拟）',
+    acceptanceFailed: '验收操作失败，请检查证据或门禁状态。',
     interventionKinds: {
       input_required: '执行需要输入',
       run_blocked: '执行被阻塞',
@@ -312,6 +343,22 @@ const messages = {
     multiCATokenEnv: 'Token environment variable',
     multiCADemo: 'Enable demo connector',
     multiCADemoHint: 'The demo connector creates clearly marked, resettable local data.',
+    acceptanceHeading: 'Evidence and milestone acceptance',
+    evidenceSatisfied: 'Evidence satisfied',
+    evidenceGap: 'Evidence gap',
+    addTestEvidence: 'Inject demo test evidence',
+    githubPR: 'GitHub PR URL',
+    importEvidence: 'Import PR, review, and pipeline evidence',
+    gatePending: 'Waiting for tasks and evidence',
+    gateAwaiting: 'Awaiting human approval',
+    gatePassed: 'Passed',
+    gateRejected: 'Rejected',
+    approve: 'Approve',
+    conditionalApprove: 'Conditional approval',
+    reject: 'Reject',
+    approvalNote: 'Decision note',
+    demoApproval: 'Demo approval (explicitly marked as mock)',
+    acceptanceFailed: 'Acceptance action failed. Check evidence or gate state.',
     interventionKinds: {
       input_required: 'Input required',
       run_blocked: 'Execution blocked',
@@ -353,6 +400,10 @@ export function App({
   initialBootstrap,
   onMissionCreate,
   onMissionUpdate,
+  onAcceptanceStateGet,
+  onEvidenceAdd,
+  onGitHubEvidenceImport,
+  onGateDecide,
   onExecutionStateGet,
   onExecutionWorkpadUpdate,
   onExecutionResourcesGet,
@@ -370,6 +421,9 @@ export function App({
   const [planStates, setPlanStates] = useState(initialBootstrap.plan_states)
   const [executionStates, setExecutionStates] = useState(
     initialBootstrap.execution_states
+  )
+  const [acceptanceStates, setAcceptanceStates] = useState(
+    initialBootstrap.acceptance_states ?? {}
   )
   const [executionResources, setExecutionResources] = useState(
     initialBootstrap.execution_resources ?? []
@@ -468,6 +522,9 @@ export function App({
   const confirmPlan = async (missionID: string): Promise<PlanVersion> => {
     const version = await onPlanConfirm(missionID)
     const executionState = await onExecutionStateGet(missionID)
+    const acceptanceState = onAcceptanceStateGet
+      ? await onAcceptanceStateGet(missionID)
+      : undefined
     setPlanStates((current) => ({
       ...current,
       [missionID]: {
@@ -484,6 +541,9 @@ export function App({
       current?.id === missionID ? { ...current, status: 'planned' } : current
     )
     setExecutionStates((current) => ({ ...current, [missionID]: executionState }))
+    if (acceptanceState) {
+      setAcceptanceStates((current) => ({ ...current, [missionID]: acceptanceState }))
+    }
     return version
   }
 
@@ -508,6 +568,13 @@ export function App({
         ['succeeded', 'failed', 'cancelled', 'blocked', 'unknown', 'waiting_input']
           .includes(run.status)
       ) {
+        if (onAcceptanceStateGet) {
+          const acceptanceState = await onAcceptanceStateGet(missionID)
+          setAcceptanceStates((current) => ({
+            ...current,
+            [missionID]: acceptanceState
+          }))
+        }
         return
       }
       await new Promise((resolve) => setTimeout(resolve, 1_000))
@@ -557,6 +624,44 @@ export function App({
       }
     })
     return updated
+  }
+
+  const refreshAcceptance = async (missionID: string): Promise<void> => {
+    if (!onAcceptanceStateGet) return
+    const [acceptanceState, executionState] = await Promise.all([
+      onAcceptanceStateGet(missionID),
+      onExecutionStateGet(missionID)
+    ])
+    setAcceptanceStates((current) => ({ ...current, [missionID]: acceptanceState }))
+    setExecutionStates((current) => ({ ...current, [missionID]: executionState }))
+  }
+
+  const addEvidence = async (
+    missionID: string,
+    input: EvidenceInput
+  ): Promise<void> => {
+    if (!onEvidenceAdd) throw new Error('Evidence bridge unavailable')
+    await onEvidenceAdd(missionID, input)
+    await refreshAcceptance(missionID)
+  }
+
+  const importGitHubEvidence = async (
+    missionID: string,
+    input: GitHubEvidenceInput
+  ): Promise<void> => {
+    if (!onGitHubEvidenceImport) throw new Error('GitHub evidence bridge unavailable')
+    await onGitHubEvidenceImport(missionID, input)
+    await refreshAcceptance(missionID)
+  }
+
+  const decideGate = async (
+    missionID: string,
+    gateID: string,
+    input: GateDecisionInput
+  ): Promise<void> => {
+    if (!onGateDecide) throw new Error('Gate bridge unavailable')
+    await onGateDecide(gateID, input)
+    await refreshAcceptance(missionID)
   }
 
   return (
@@ -791,6 +896,16 @@ export function App({
                 interventions: []
               }
             }
+            acceptanceState={
+              acceptanceStates[selectedMission.id] ?? {
+                requirements: [],
+                gates: [],
+                decisions: []
+              }
+            }
+            onEvidenceAdd={addEvidence}
+            onGitHubEvidenceImport={importGitHubEvidence}
+            onGateDecide={decideGate}
             onStartTaskRun={startTaskRun}
             onWorkpadUpdate={updateWorkpad}
             onRunCancel={cancelRun}
@@ -1099,6 +1214,7 @@ function MissionForm({
 }
 
 function MissionOverview({
+  acceptanceState,
   copy,
   defaultAdvisorRuntimeID,
   executionResources,
@@ -1108,6 +1224,9 @@ function MissionOverview({
   onConfirmPlan,
   onEdit,
   onGeneratePlan,
+  onEvidenceAdd,
+  onGitHubEvidenceImport,
+  onGateDecide,
   onStartTaskRun,
   onRunCancel,
   onRunSupplement,
@@ -1116,6 +1235,7 @@ function MissionOverview({
   planState,
   runtimeProfiles
 }: {
+  acceptanceState: AcceptanceState
   copy: Copy
   defaultAdvisorRuntimeID: string
   executionResources: ExecutionResource[]
@@ -1125,6 +1245,16 @@ function MissionOverview({
   onConfirmPlan: (missionID: string) => Promise<PlanVersion>
   onEdit: () => void
   onGeneratePlan: (missionID: string, runtimeID: string) => Promise<PlanDraft>
+  onEvidenceAdd: (missionID: string, input: EvidenceInput) => Promise<void>
+  onGitHubEvidenceImport: (
+    missionID: string,
+    input: GitHubEvidenceInput
+  ) => Promise<void>
+  onGateDecide: (
+    missionID: string,
+    gateID: string,
+    input: GateDecisionInput
+  ) => Promise<void>
   onStartTaskRun: (
     missionID: string,
     taskID: string,
@@ -1201,18 +1331,228 @@ function MissionOverview({
         runtimeProfiles={runtimeProfiles}
       />
       {planState.current_version && (
-        <TaskExecutionPanel
-          copy={copy}
-          executionResources={executionResources}
-          executionState={executionState}
-          missionID={mission.id}
-          onStart={onStartTaskRun}
-          onCancel={onRunCancel}
-          onSupplement={onRunSupplement}
-          onWorkpadUpdate={onWorkpadUpdate}
-          runtimeProfiles={runtimeProfiles}
-        />
+        <>
+          <TaskExecutionPanel
+            copy={copy}
+            executionResources={executionResources}
+            executionState={executionState}
+            missionID={mission.id}
+            onStart={onStartTaskRun}
+            onCancel={onRunCancel}
+            onSupplement={onRunSupplement}
+            onWorkpadUpdate={onWorkpadUpdate}
+            runtimeProfiles={runtimeProfiles}
+          />
+          <AcceptancePanel
+            acceptanceState={acceptanceState}
+            copy={copy}
+            executionState={executionState}
+            missionID={mission.id}
+            onEvidenceAdd={onEvidenceAdd}
+            onGateDecide={onGateDecide}
+            onGitHubEvidenceImport={onGitHubEvidenceImport}
+          />
+        </>
       )}
+    </section>
+  )
+}
+
+function AcceptancePanel({
+  acceptanceState,
+  copy,
+  executionState,
+  missionID,
+  onEvidenceAdd,
+  onGateDecide,
+  onGitHubEvidenceImport
+}: {
+  acceptanceState: AcceptanceState
+  copy: Copy
+  executionState: ExecutionState
+  missionID: string
+  onEvidenceAdd: (missionID: string, input: EvidenceInput) => Promise<void>
+  onGateDecide: (
+    missionID: string,
+    gateID: string,
+    input: GateDecisionInput
+  ) => Promise<void>
+  onGitHubEvidenceImport: (
+    missionID: string,
+    input: GitHubEvidenceInput
+  ) => Promise<void>
+}): React.JSX.Element {
+  const defaultTask =
+    executionState.tasks.find((task) => task.status === 'verifying') ??
+    executionState.tasks[0]
+  const [taskID, setTaskID] = useState(defaultTask?.id ?? '')
+  const [pullURLs, setPullURLs] = useState<Record<string, string>>({})
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const [mockDecision, setMockDecision] = useState(true)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+
+  const runAction = async (key: string, action: () => Promise<void>): Promise<void> => {
+    setBusy(key)
+    setError('')
+    try {
+      await action()
+    } catch {
+      setError(copy.acceptanceFailed)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <section className="panel acceptance-panel">
+      <div className="panel-title">
+        <div>
+          <h2>{copy.acceptanceHeading}</h2>
+          <span>{acceptanceState.requirements.filter((item) => item.satisfied).length}/{acceptanceState.requirements.length}</span>
+        </div>
+        <select
+          aria-label={copy.taskExecution}
+          onChange={(event) => setTaskID(event.target.value)}
+          value={taskID}
+        >
+          {executionState.tasks.map((task) => (
+            <option key={task.id} value={task.id}>{task.title}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="acceptance-grid">
+        {acceptanceState.requirements.map((item) => (
+          <article className="acceptance-card" key={item.requirement.id}>
+            <div className="acceptance-card-heading">
+              <strong>{item.requirement.description}</strong>
+              <span className={item.satisfied ? 'evidence-ok' : 'evidence-gap'}>
+                {item.satisfied ? copy.evidenceSatisfied : copy.evidenceGap}
+              </span>
+            </div>
+            <p>{item.verification_method}</p>
+            <small>{item.required_evidence}</small>
+            {!item.satisfied && <p className="gap-copy">{item.gap}</p>}
+            <ul className="evidence-list">
+              {item.evidence.map((evidence) => (
+                <li key={evidence.id}>
+                  <a href={evidence.external_uri}>{evidence.summary}</a>
+                  <span>{evidence.validation_status}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="evidence-actions">
+              <button
+                className="secondary-button"
+                disabled={!taskID || busy !== ''}
+                onClick={() => void runAction(`test-${item.requirement.id}`, () =>
+                  onEvidenceAdd(missionID, {
+                    task_id: taskID,
+                    requirement_id: item.requirement.id,
+                    source_type: 'test_result',
+                    external_uri: `demo://tests/${taskID}`,
+                    summary: copy.addTestEvidence,
+                    validation_status: 'verified'
+                  })
+                )}
+                type="button"
+              >
+                {copy.addTestEvidence}
+              </button>
+              <input
+                aria-label={copy.githubPR}
+                onChange={(event) => setPullURLs((current) => ({
+                  ...current,
+                  [item.requirement.id]: event.target.value
+                }))}
+                placeholder={copy.githubPR}
+                value={pullURLs[item.requirement.id] ?? ''}
+              />
+              <button
+                className="secondary-button"
+                disabled={!taskID || !pullURLs[item.requirement.id] || busy !== ''}
+                onClick={() => void runAction(`github-${item.requirement.id}`, () =>
+                  onGitHubEvidenceImport(missionID, {
+                    task_id: taskID,
+                    requirement_id: item.requirement.id,
+                    pull_request_url: pullURLs[item.requirement.id]
+                  })
+                )}
+                type="button"
+              >
+                {copy.importEvidence}
+              </button>
+            </div>
+          </article>
+        ))}
+      </div>
+
+      <label className="checkbox-row demo-approval">
+        <input
+          checked={mockDecision}
+          onChange={(event) => setMockDecision(event.target.checked)}
+          type="checkbox"
+        />
+        <span>{copy.demoApproval}</span>
+      </label>
+      <div className="gate-list">
+        {acceptanceState.gates.map((gate) => {
+          const statusLabel = gate.status === 'awaiting_approval'
+            ? copy.gateAwaiting
+            : gate.status === 'passed'
+              ? copy.gatePassed
+              : gate.status === 'rejected'
+                ? copy.gateRejected
+                : copy.gatePending
+          return (
+            <article className="gate-card" key={gate.id}>
+              <div>
+                <strong>{gate.title}</strong>
+                <span>{statusLabel} · {gate.approver}</span>
+              </div>
+              <input
+                aria-label={copy.approvalNote}
+                onChange={(event) => setNotes((current) => ({
+                  ...current,
+                  [gate.id]: event.target.value
+                }))}
+                placeholder={copy.approvalNote}
+                value={notes[gate.id] ?? ''}
+              />
+              <div className="gate-actions">
+                {(['approved', 'conditional', 'rejected'] as const).map((decision) => (
+                  <button
+                    className={decision === 'approved' ? 'primary-button' : 'secondary-button'}
+                    disabled={
+                      gate.status !== 'awaiting_approval' ||
+                      busy !== '' ||
+                      (decision === 'conditional' && !notes[gate.id])
+                    }
+                    key={decision}
+                    onClick={() => void runAction(`${gate.id}-${decision}`, () =>
+                      onGateDecide(missionID, gate.id, {
+                        decision,
+                        note: notes[gate.id] ?? '',
+                        actor: mockDecision ? '演示审批器' : gate.approver,
+                        mock: mockDecision
+                      })
+                    )}
+                    type="button"
+                  >
+                    {decision === 'approved'
+                      ? copy.approve
+                      : decision === 'conditional'
+                        ? copy.conditionalApprove
+                        : copy.reject}
+                  </button>
+                ))}
+              </div>
+            </article>
+          )
+        })}
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
     </section>
   )
 }

@@ -4,6 +4,9 @@ import { createRoot } from 'react-dom/client'
 import {
   App,
   type Bootstrap,
+  type EvidenceInput,
+  type GateDecisionInput,
+  type GitHubEvidenceInput,
   type ExecutionWorkpad,
   type RunRecoveryInput,
   type TaskRunInput,
@@ -26,7 +29,8 @@ const fallback: Bootstrap = {
   runtime_profiles: [],
   execution_resources: [],
   plan_states: {},
-  execution_states: {}
+  execution_states: {},
+  acceptance_states: {}
 }
 
 async function start(): Promise<void> {
@@ -114,6 +118,22 @@ async function start(): Promise<void> {
     }
     return window.collie.supplementRun(runID, content)
   }
+  const getAcceptanceState = async (missionID: string) => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    return window.collie.getAcceptanceState(missionID)
+  }
+  const addEvidence = async (missionID: string, input: EvidenceInput) => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    return window.collie.addEvidence(missionID, input)
+  }
+  const importGitHubEvidence = async (missionID: string, input: GitHubEvidenceInput) => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    return window.collie.importGitHubEvidence(missionID, input)
+  }
+  const decideGate = async (gateID: string, input: GateDecisionInput) => {
+    if (!window.collie) throw new Error('Kernel bridge unavailable')
+    return window.collie.decideGate(gateID, input)
+  }
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
@@ -121,6 +141,10 @@ async function start(): Promise<void> {
         initialBootstrap={bootstrap}
         onMissionCreate={createMission}
         onMissionUpdate={updateMission}
+        onAcceptanceStateGet={getAcceptanceState}
+        onEvidenceAdd={addEvidence}
+        onGitHubEvidenceImport={importGitHubEvidence}
+        onGateDecide={decideGate}
         onPlanConfirm={confirmPlan}
         onPlanGenerate={generatePlan}
         onPlanUpdate={updatePlan}

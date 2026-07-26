@@ -1,5 +1,11 @@
 import type {
   Bootstrap,
+  AcceptanceState,
+  EvidenceInput,
+  EvidenceReference,
+  GateDecision,
+  GateDecisionInput,
+  GitHubEvidenceInput,
   ExecutionState,
   ExecutionResource,
   ExecutionWorkpad,
@@ -37,6 +43,13 @@ declare global {
       cancelRun(runID: string): Promise<void>
       supplementRun(runID: string, content: string): Promise<void>
       recoverRun(runID: string, input: RunRecoveryInput): Promise<RunRecord>
+      getAcceptanceState(missionID: string): Promise<AcceptanceState>
+      addEvidence(missionID: string, input: EvidenceInput): Promise<EvidenceReference>
+      importGitHubEvidence(
+        missionID: string,
+        input: GitHubEvidenceInput
+      ): Promise<EvidenceReference[]>
+      decideGate(gateID: string, input: GateDecisionInput): Promise<GateDecision>
     }
   }
 }

@@ -946,3 +946,167 @@ test('用户在统一干预中心补充输入并恢复原会话', async () => {
   })
   expect(await screen.findByText('当前没有待处理事项。')).toBeInTheDocument()
 })
+
+test('用户补充证据后通过显式模拟里程碑审批', async () => {
+  const user = userEvent.setup()
+  const mission = {
+    id: 'mission-acceptance',
+    title: '验收 MVP',
+    objective: '完成证据闭环',
+    scope: '桌面端',
+    constraints: [],
+    completion_requirements: [{ id: 'requirement-1', description: '目标测试通过' }],
+    status: 'planned' as const,
+    created_at: '2026-07-27T00:00:00Z',
+    updated_at: '2026-07-27T00:00:00Z'
+  }
+  const task = {
+    id: 'plan-1__task-1',
+    mission_id: mission.id,
+    plan_id: 'plan-1',
+    plan_version: 1,
+    stage_id: 'stage-1',
+    title: '完成实现',
+    objective: '交付能力',
+    role: 'implementation' as const,
+    depends_on: [],
+    status: 'verifying',
+    revision: 1
+  }
+  const gate = {
+    id: 'plan-1__gate-1',
+    mission_id: mission.id,
+    plan_id: 'plan-1',
+    plan_version: 1,
+    title: '最终验收',
+    after_stage_id: 'stage-1',
+    approver: '目标负责人',
+    final: true,
+    status: 'awaiting_approval' as const,
+    updated_at: '2026-07-27T00:00:00Z'
+  }
+  const evidence = {
+    id: 'evidence-1',
+    mission_id: mission.id,
+    task_id: task.id,
+    run_id: '',
+    requirement_id: 'requirement-1',
+    source_type: 'test_result',
+    external_uri: 'demo://tests/target',
+    external_ref: '',
+    summary: '注入演示测试证据',
+    validation_status: 'verified' as const,
+    snapshot: {},
+    collected_at: '2026-07-27T00:00:00Z'
+  }
+  const satisfiedState = {
+    requirements: [{
+      requirement: mission.completion_requirements[0],
+      verification_method: '运行目标测试',
+      required_evidence: '测试结果',
+      evidence: [evidence],
+      satisfied: true,
+      gap: ''
+    }],
+    gates: [gate],
+    decisions: []
+  }
+  const getAcceptanceState = vi.fn()
+    .mockResolvedValueOnce(satisfiedState)
+    .mockResolvedValueOnce({
+      ...satisfiedState,
+      gates: [{ ...gate, status: 'passed' }],
+      decisions: [{
+        id: 'decision-1',
+        gate_id: gate.id,
+        decision: 'approved',
+        note: '',
+        actor: '演示审批器',
+        mock: true,
+        decided_at: '2026-07-27T00:01:00Z'
+      }]
+    })
+  const addEvidence = vi.fn().mockResolvedValue(evidence)
+  const decideGate = vi.fn().mockResolvedValue(undefined)
+  const executionState = { tasks: [task], runs: [], interventions: [] }
+
+  render(
+    <App
+      initialBootstrap={{
+        settings: {
+          language: 'zh-CN',
+          stop_kernel_on_exit: false,
+          default_advisor_runtime_id: 'codex-default'
+        },
+        kernel: { status: 'running', launch_count: 1 },
+        missions: [mission],
+        runtime_profiles: [],
+        plan_states: {
+          [mission.id]: {
+            draft: null,
+            current_version: {
+              id: 'plan-1',
+              mission_id: mission.id,
+              version: 1,
+              advisor_runtime_id: 'codex-default',
+              status: 'published',
+              proposal: {
+                summary: '交付',
+                stages: [],
+                acceptance_plan: { checks: [], gates: [] }
+              },
+              published_at: '2026-07-27T00:00:00Z'
+            }
+          }
+        },
+        execution_states: { [mission.id]: executionState },
+        acceptance_states: {
+          [mission.id]: {
+            requirements: [{
+              requirement: mission.completion_requirements[0],
+              verification_method: '运行目标测试',
+              required_evidence: '测试结果',
+              evidence: [],
+              satisfied: false,
+              gap: '尚无已验证证据'
+            }],
+            gates: [{ ...gate, status: 'pending' }],
+            decisions: []
+          }
+        }
+      }}
+      onAcceptanceStateGet={getAcceptanceState}
+      onEvidenceAdd={addEvidence}
+      onExecutionStateGet={vi.fn().mockResolvedValue(executionState)}
+      onGateDecide={decideGate}
+      onGitHubEvidenceImport={vi.fn()}
+      onMissionCreate={vi.fn()}
+      onMissionUpdate={vi.fn()}
+      onPlanConfirm={vi.fn()}
+      onPlanGenerate={vi.fn()}
+      onPlanUpdate={vi.fn()}
+      onRunCancel={vi.fn()}
+      onRunRecover={vi.fn()}
+      onSettingsChange={vi.fn()}
+      onTaskRunStart={vi.fn()}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: /验收 MVP/ }))
+  expect(screen.getByText('证据缺口')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '注入演示测试证据' }))
+  expect(addEvidence).toHaveBeenCalledWith(mission.id, expect.objectContaining({
+    task_id: task.id,
+    requirement_id: 'requirement-1',
+    validation_status: 'verified'
+  }))
+  expect(await screen.findByText(/等待人工审批/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '批准' }))
+  expect(decideGate).toHaveBeenCalledWith(gate.id, {
+    decision: 'approved',
+    note: '',
+    actor: '演示审批器',
+    mock: true
+  })
+  expect(await screen.findByText(/已通过 · 目标负责人/)).toBeInTheDocument()
+})

@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { KernelClient, KernelSupervisor } from './kernel'
 import type {
   ExecutionWorkpad,
+  EvidenceInput,
+  GateDecisionInput,
+  GitHubEvidenceInput,
   MissionDraftInput,
   PlanProposal,
   RunRecoveryInput,
@@ -119,6 +122,24 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle('kernel:list-execution-resources', () =>
     client.listExecutionResources()
+  )
+  ipcMain.handle('kernel:get-acceptance-state', (_event, missionID: string) =>
+    client.getAcceptanceState(missionID)
+  )
+  ipcMain.handle(
+    'kernel:add-evidence',
+    (_event, missionID: string, input: EvidenceInput) =>
+      client.addEvidence(missionID, input)
+  )
+  ipcMain.handle(
+    'kernel:import-github-evidence',
+    (_event, missionID: string, input: GitHubEvidenceInput) =>
+      client.importGitHubEvidence(missionID, input)
+  )
+  ipcMain.handle(
+    'kernel:decide-gate',
+    (_event, gateID: string, input: GateDecisionInput) =>
+      client.decideGate(gateID, input)
   )
 
   createWindow()

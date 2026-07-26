@@ -344,6 +344,9 @@ func (s *Store) PublishFirstPlanVersion(missionID string) (PlanVersion, error) {
 	if err := materializeTasks(transaction, version); err != nil {
 		return PlanVersion{}, err
 	}
+	if err := materializeMilestoneGates(transaction, version); err != nil {
+		return PlanVersion{}, err
+	}
 	if _, err := transaction.Exec(
 		`UPDATE missions SET status = 'planned', updated_at = ? WHERE id = ?`,
 		now,

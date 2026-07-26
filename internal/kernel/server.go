@@ -25,13 +25,14 @@ type KernelInfo struct {
 
 // Bootstrap is the desktop's initial authoritative snapshot.
 type Bootstrap struct {
-	Settings           Settings                  `json:"settings"`
-	Kernel             KernelInfo                `json:"kernel"`
-	Missions           []MissionDraft            `json:"missions"`
-	RuntimeProfiles    []RuntimeProfile          `json:"runtime_profiles"`
-	ExecutionResources []ExecutionResource       `json:"execution_resources"`
-	PlanStates         map[string]PlanState      `json:"plan_states"`
-	ExecutionStates    map[string]ExecutionState `json:"execution_states"`
+	Settings           Settings                   `json:"settings"`
+	Kernel             KernelInfo                 `json:"kernel"`
+	Missions           []MissionDraft             `json:"missions"`
+	RuntimeProfiles    []RuntimeProfile           `json:"runtime_profiles"`
+	ExecutionResources []ExecutionResource        `json:"execution_resources"`
+	PlanStates         map[string]PlanState       `json:"plan_states"`
+	ExecutionStates    map[string]ExecutionState  `json:"execution_states"`
+	AcceptanceStates   map[string]AcceptanceState `json:"acceptance_states"`
 }
 
 // Server exposes the Kernel's local HTTP interface.
@@ -41,6 +42,7 @@ type Server struct {
 	advisor       AdvisorGenerator
 	taskExecutor  TaskExecutor
 	multiCA       MultiCAProvider
+	github        GitHubConnector
 	workspaceRoot string
 	runMu         sync.Mutex
 	runCancels    map[string]context.CancelFunc
@@ -78,10 +80,18 @@ func WithMultiCAProvider(provider MultiCAProvider) Option {
 	}
 }
 
+// WithGitHubConnector registers the GitHub/CI evidence boundary.
+func WithGitHubConnector(connector GitHubConnector) Option {
+	return func(server *Server) {
+		server.github = connector
+	}
+}
+
 // NewServer creates the local Kernel HTTP server.
 func NewServer(store *Store, options ...Option) *Server {
 	server := &Server{
 		store:      store,
+		github:     NewGitHubConnector("", nil),
 		runCancels: make(map[string]context.CancelFunc),
 	}
 	for _, option := range options {
@@ -123,6 +133,10 @@ func (s *Server) Handler() http.Handler {
 		"GET /api/missions/{missionID}/execution-state",
 		s.getExecutionState,
 	)
+	mux.HandleFunc("GET /api/missions/{missionID}/acceptance-state", s.getAcceptanceState)
+	mux.HandleFunc("POST /api/missions/{missionID}/evidence", s.addEvidence)
+	mux.HandleFunc("POST /api/missions/{missionID}/github-evidence", s.importGitHubEvidence)
+	mux.HandleFunc("POST /api/gates/{gateID}/decisions", s.decideGate)
 	return mux
 }
 
@@ -154,6 +168,7 @@ func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 	executionResources, _ := s.executionResources(request.Context())
 	planStates := make(map[string]PlanState, len(missions))
 	executionStates := make(map[string]ExecutionState, len(missions))
+	acceptanceStates := make(map[string]AcceptanceState, len(missions))
 	for _, mission := range missions {
 		state, err := s.store.GetPlanState(mission.ID)
 		if err != nil {
@@ -167,6 +182,12 @@ func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		executionStates[mission.ID] = executionState
+		acceptanceState, err := s.store.GetAcceptanceState(mission.ID)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		acceptanceStates[mission.ID] = acceptanceState
 	}
 	writeJSON(writer, http.StatusOK, Bootstrap{
 		Settings: settings,
@@ -179,6 +200,7 @@ func (s *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
 		ExecutionResources: executionResources,
 		PlanStates:         planStates,
 		ExecutionStates:    executionStates,
+		AcceptanceStates:   acceptanceStates,
 	})
 }
 
@@ -881,6 +903,86 @@ func (s *Server) getExecutionState(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	writeJSON(writer, http.StatusOK, state)
+}
+
+func (s *Server) getAcceptanceState(writer http.ResponseWriter, request *http.Request) {
+	state, err := s.store.GetAcceptanceState(request.PathValue("missionID"))
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, state)
+}
+
+func (s *Server) addEvidence(writer http.ResponseWriter, request *http.Request) {
+	var input EvidenceInput
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 256<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid evidence"})
+		return
+	}
+	input.MissionID = request.PathValue("missionID")
+	evidence, err := s.store.AddEvidence(input)
+	if err != nil {
+		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(writer, http.StatusCreated, evidence)
+}
+
+func (s *Server) importGitHubEvidence(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		TaskID         string `json:"task_id"`
+		RunID          string `json:"run_id"`
+		RequirementID  string `json:"requirement_id"`
+		PullRequestURL string `json:"pull_request_url"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || input.TaskID == "" ||
+		input.RequirementID == "" || input.PullRequestURL == "" {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "GitHub evidence request is invalid"})
+		return
+	}
+	drafts, err := s.github.Collect(
+		request.Context(), input.PullRequestURL, os.Getenv("GITHUB_TOKEN"))
+	if err != nil {
+		writeJSON(writer, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	evidence := make([]EvidenceReference, 0, len(drafts))
+	for _, draft := range drafts {
+		item, err := s.store.AddEvidence(EvidenceInput{
+			MissionID: request.PathValue("missionID"), TaskID: input.TaskID,
+			RunID: input.RunID, RequirementID: input.RequirementID,
+			SourceType: draft.SourceType, ExternalURI: draft.ExternalURI,
+			ExternalRef: draft.ExternalRef, Summary: draft.Summary,
+			ValidationStatus: draft.ValidationStatus, Snapshot: draft.Snapshot,
+		})
+		if err != nil {
+			writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+			return
+		}
+		evidence = append(evidence, item)
+	}
+	writeJSON(writer, http.StatusCreated, evidence)
+}
+
+func (s *Server) decideGate(writer http.ResponseWriter, request *http.Request) {
+	var input GateDecisionInput
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid gate decision"})
+		return
+	}
+	decision, err := s.store.DecideGate(request.PathValue("gateID"), input)
+	if err != nil {
+		writeJSON(writer, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(writer, http.StatusCreated, decision)
 }
 
 func writeError(writer http.ResponseWriter, err error) {

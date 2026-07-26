@@ -238,6 +238,58 @@ func (s *Store) initialize() error {
 		 SELECT id, '[]', '[]', '[]', '[]', '', '', '', 1,
 		        strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		 FROM tasks`,
+		`CREATE TABLE IF NOT EXISTS evidence_references (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+			task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			run_id TEXT NOT NULL DEFAULT '',
+			requirement_id TEXT NOT NULL REFERENCES completion_requirements(id),
+			source_type TEXT NOT NULL,
+			external_uri TEXT NOT NULL,
+			external_ref TEXT NOT NULL,
+			summary TEXT NOT NULL,
+			validation_status TEXT NOT NULL,
+			snapshot_json TEXT NOT NULL,
+			collected_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS evidence_mission_requirement
+		 ON evidence_references (mission_id, requirement_id, collected_at)`,
+		`CREATE TABLE IF NOT EXISTS milestone_gates (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+			plan_id TEXT NOT NULL REFERENCES plan_versions(id) ON DELETE CASCADE,
+			plan_version INTEGER NOT NULL,
+			title TEXT NOT NULL,
+			after_stage_id TEXT NOT NULL,
+			approver TEXT NOT NULL,
+			final INTEGER NOT NULL,
+			status TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS gates_mission_order
+		 ON milestone_gates (mission_id, final, created_at)`,
+		`INSERT OR IGNORE INTO milestone_gates
+		 (id, mission_id, plan_id, plan_version, title, after_stage_id,
+		  approver, final, status, created_at, updated_at)
+		 SELECT p.id || '__' || json_extract(g.value, '$.id'),
+		        p.mission_id, p.id, p.version,
+		        json_extract(g.value, '$.title'),
+		        json_extract(g.value, '$.after_stage_id'),
+		        json_extract(g.value, '$.approver'),
+		        json_extract(g.value, '$.final'),
+		        'pending', p.published_at, p.published_at
+		 FROM plan_versions p,
+		      json_each(p.proposal_json, '$.acceptance_plan.gates') g`,
+		`CREATE TABLE IF NOT EXISTS gate_decisions (
+			id TEXT PRIMARY KEY,
+			gate_id TEXT NOT NULL REFERENCES milestone_gates(id) ON DELETE CASCADE,
+			decision TEXT NOT NULL,
+			note TEXT NOT NULL,
+			actor TEXT NOT NULL,
+			mock INTEGER NOT NULL,
+			decided_at TEXT NOT NULL
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {

@@ -2,6 +2,12 @@ import { spawn } from 'node:child_process'
 
 import type {
   Bootstrap,
+  AcceptanceState,
+  EvidenceInput,
+  EvidenceReference,
+  GateDecision,
+  GateDecisionInput,
+  GitHubEvidenceInput,
   ExecutionResource,
   ExecutionState,
   ExecutionWorkpad,
@@ -110,6 +116,48 @@ export class KernelClient {
   async getExecutionState(missionID: string): Promise<ExecutionState> {
     return this.request<ExecutionState>(
       `/api/missions/${encodeURIComponent(missionID)}/execution-state`
+    )
+  }
+
+  async getAcceptanceState(missionID: string): Promise<AcceptanceState> {
+    return this.request<AcceptanceState>(
+      `/api/missions/${encodeURIComponent(missionID)}/acceptance-state`
+    )
+  }
+
+  async addEvidence(missionID: string, input: EvidenceInput): Promise<EvidenceReference> {
+    return this.request<EvidenceReference>(
+      `/api/missions/${encodeURIComponent(missionID)}/evidence`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input)
+      }
+    )
+  }
+
+  async importGitHubEvidence(
+    missionID: string,
+    input: GitHubEvidenceInput
+  ): Promise<EvidenceReference[]> {
+    return this.request<EvidenceReference[]>(
+      `/api/missions/${encodeURIComponent(missionID)}/github-evidence`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input)
+      }
+    )
+  }
+
+  async decideGate(gateID: string, input: GateDecisionInput): Promise<GateDecision> {
+    return this.request<GateDecision>(
+      `/api/gates/${encodeURIComponent(gateID)}/decisions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input)
+      }
     )
   }
 

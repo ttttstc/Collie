@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 import type {
   ExecutionWorkpad,
+  EvidenceInput,
+  GateDecisionInput,
+  GitHubEvidenceInput,
   MissionDraftInput,
   PlanProposal,
   RunRecoveryInput,
@@ -39,5 +42,13 @@ contextBridge.exposeInMainWorld('collie', {
   supplementRun: (runID: string, content: string) =>
     ipcRenderer.invoke('kernel:supplement-run', runID, content),
   recoverRun: (runID: string, input: RunRecoveryInput) =>
-    ipcRenderer.invoke('kernel:recover-run', runID, input)
+    ipcRenderer.invoke('kernel:recover-run', runID, input),
+  getAcceptanceState: (missionID: string) =>
+    ipcRenderer.invoke('kernel:get-acceptance-state', missionID),
+  addEvidence: (missionID: string, input: EvidenceInput) =>
+    ipcRenderer.invoke('kernel:add-evidence', missionID, input),
+  importGitHubEvidence: (missionID: string, input: GitHubEvidenceInput) =>
+    ipcRenderer.invoke('kernel:import-github-evidence', missionID, input),
+  decideGate: (gateID: string, input: GateDecisionInput) =>
+    ipcRenderer.invoke('kernel:decide-gate', gateID, input)
 })

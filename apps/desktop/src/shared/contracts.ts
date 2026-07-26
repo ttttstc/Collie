@@ -21,6 +21,7 @@ export interface Bootstrap {
   execution_resources?: ExecutionResource[]
   plan_states: Record<string, PlanState>
   execution_states: Record<string, ExecutionState>
+  acceptance_states?: Record<string, AcceptanceState>
 }
 
 export interface CompletionRequirement {
@@ -246,6 +247,84 @@ export interface TaskRunInput {
 export interface RunRecoveryInput {
   mode: 'resume' | 'new'
   user_input: string
+}
+
+export interface EvidenceReference {
+  id: string
+  mission_id: string
+  task_id: string
+  run_id: string
+  requirement_id: string
+  source_type: string
+  external_uri: string
+  external_ref: string
+  summary: string
+  validation_status: 'verified' | 'pending' | 'failed' | 'invalid'
+  snapshot: unknown
+  collected_at: string
+}
+
+export interface RequirementAcceptance {
+  requirement: CompletionRequirement
+  verification_method: string
+  required_evidence: string
+  evidence: EvidenceReference[]
+  satisfied: boolean
+  gap: string
+}
+
+export interface MilestoneGateRecord {
+  id: string
+  mission_id: string
+  plan_id: string
+  plan_version: number
+  title: string
+  after_stage_id: string
+  approver: string
+  final: boolean
+  status: 'pending' | 'awaiting_approval' | 'passed' | 'rejected'
+  updated_at: string
+}
+
+export interface GateDecision {
+  id: string
+  gate_id: string
+  decision: 'approved' | 'rejected' | 'conditional'
+  note: string
+  actor: string
+  mock: boolean
+  decided_at: string
+}
+
+export interface AcceptanceState {
+  requirements: RequirementAcceptance[]
+  gates: MilestoneGateRecord[]
+  decisions: GateDecision[]
+}
+
+export interface EvidenceInput {
+  task_id: string
+  run_id?: string
+  requirement_id: string
+  source_type: string
+  external_uri: string
+  external_ref?: string
+  summary: string
+  validation_status: EvidenceReference['validation_status']
+}
+
+export interface GitHubEvidenceInput {
+  task_id: string
+  run_id?: string
+  requirement_id: string
+  pull_request_url: string
+}
+
+export interface GateDecisionInput {
+  decision: GateDecision['decision']
+  note: string
+  actor: string
+  mock: boolean
 }
 
 export interface MissionDraftInput {
