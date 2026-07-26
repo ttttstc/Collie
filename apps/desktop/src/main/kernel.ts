@@ -1,0 +1,111 @@
+import { spawn } from 'node:child_process'
+
+import type { Bootstrap, SettingsSnapshot } from '../shared/contracts'
+
+type Fetch = typeof globalThis.fetch
+export type SpawnProcess = typeof spawn
+
+interface KernelSupervisorOptions {
+  client: KernelClient
+  executable: string
+  dataPath: string
+  spawnProcess?: SpawnProcess
+  wait?: (milliseconds: number) => Promise<void>
+  attempts?: number
+}
+
+export class KernelClient {
+  constructor(
+    readonly baseURL: string,
+    private readonly fetch: Fetch = globalThis.fetch
+  ) {}
+
+  async health(): Promise<void> {
+    await this.request('/health')
+  }
+
+  async getBootstrap(): Promise<Bootstrap> {
+    return this.request<Bootstrap>('/api/bootstrap')
+  }
+
+  async updateSettings(settings: SettingsSnapshot): Promise<SettingsSnapshot> {
+    return this.request<SettingsSnapshot>('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings)
+    })
+  }
+
+  async stopIfConfigured(): Promise<void> {
+    const bootstrap = await this.getBootstrap()
+    if (!bootstrap.settings.stop_kernel_on_exit) {
+      return
+    }
+    await this.request('/api/shutdown', { method: 'POST' })
+  }
+
+  private async request<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+    const response = await this.fetch(`${this.baseURL}${path}`, init)
+    if (!response.ok) {
+      throw new Error(`Kernel request ${path} failed with ${response.status}`)
+    }
+    if (response.status === 204 || response.headers.get('Content-Length') === '0') {
+      return undefined as T
+    }
+    return response.json() as Promise<T>
+  }
+}
+
+export class KernelSupervisor {
+  private readonly spawnProcess: SpawnProcess
+  private readonly wait: (milliseconds: number) => Promise<void>
+  private readonly attempts: number
+
+  constructor(private readonly options: KernelSupervisorOptions) {
+    this.spawnProcess = options.spawnProcess ?? spawn
+    this.wait =
+      options.wait ??
+      ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)))
+    this.attempts = options.attempts ?? 40
+  }
+
+  async ensureRunning(): Promise<void> {
+    try {
+      await this.options.client.health()
+      return
+    } catch {
+      // Start the configured local Kernel and wait for its health seam.
+    }
+
+    const address = new URL(this.options.client.baseURL).host
+    const child = this.spawnProcess(
+      this.options.executable,
+      ['--listen', address, '--data', this.options.dataPath],
+      {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      }
+    )
+    let startError: unknown
+    child.once('error', (error) => {
+      startError = error
+    })
+    child.unref()
+
+    let lastError: unknown
+    for (let attempt = 0; attempt < this.attempts; attempt++) {
+      try {
+        await this.options.client.health()
+        return
+      } catch (error) {
+        lastError = error
+        await this.wait(100)
+      }
+    }
+    if (startError) {
+      throw new Error('Collie Kernel failed to start', { cause: startError })
+    }
+    throw new Error('Collie Kernel did not become ready', { cause: lastError })
+  }
+}

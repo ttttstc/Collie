@@ -1,0 +1,16 @@
+{
+  "name": "collie",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/desktop"
+  ],
+  "scripts": {
+    "build": "npm run build:kernel && npm run build --workspace @collie/desktop",
+    "build:kernel": ".\\.tools\\go\\bin\\go.exe build -o apps\\desktop\\resources\\collie-kernel.exe .\\cmd\\collie-kernel",
+    "dev": "npm run build:kernel && npm run dev --workspace @collie/desktop",
+    "test": "npm run test --workspace @collie/desktop",
+    "typecheck": "npm run typecheck --workspace @collie/desktop"
+  }
+}

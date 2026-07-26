@@ -1,0 +1,92 @@
+import { app, BrowserWindow, ipcMain } from 'electron'
+import { join } from 'node:path'
+
+import { KernelClient, KernelSupervisor } from './kernel'
+import type { SettingsSnapshot } from '../shared/contracts'
+
+const kernelURL = process.env.COLLIE_KERNEL_URL ?? 'http://127.0.0.1:17400'
+const client = new KernelClient(kernelURL)
+let supervisor: KernelSupervisor
+let mainWindow: BrowserWindow | null = null
+let quitRequested = false
+let quitReady = false
+
+function kernelExecutable(): string {
+  if (process.env.COLLIE_KERNEL_PATH) {
+    return process.env.COLLIE_KERNEL_PATH
+  }
+  return join(app.getAppPath(), 'resources', process.platform === 'win32' ? 'collie-kernel.exe' : 'collie-kernel')
+}
+
+function databasePath(): string {
+  return process.env.COLLIE_DATA_PATH ?? join(app.getPath('userData'), 'collie.db')
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 760,
+    minHeight: 560,
+    backgroundColor: '#f5f5f4',
+    title: 'Collie',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: join(__dirname, '../preload/index.mjs')
+    }
+  })
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+app.whenReady().then(async () => {
+  supervisor = new KernelSupervisor({
+    client,
+    executable: kernelExecutable(),
+    dataPath: databasePath()
+  })
+  await supervisor.ensureRunning()
+
+  ipcMain.handle('kernel:get-bootstrap', () => client.getBootstrap())
+  ipcMain.handle('kernel:update-settings', (_event, settings: SettingsSnapshot) =>
+    client.updateSettings(settings)
+  )
+
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    }
+  })
+})
+
+app.on('window-all-closed', () => {
+  app.quit()
+})
+
+app.on('before-quit', (event) => {
+  if (quitReady) {
+    return
+  }
+  event.preventDefault()
+  if (quitRequested) {
+    return
+  }
+  quitRequested = true
+  void client
+    .stopIfConfigured()
+    .catch(() => undefined)
+    .finally(() => {
+      quitReady = true
+      app.quit()
+    })
+})
