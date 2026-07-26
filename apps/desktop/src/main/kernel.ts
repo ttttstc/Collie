@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process'
 
-import type { Bootstrap, SettingsSnapshot } from '../shared/contracts'
+import type {
+  Bootstrap,
+  MissionDraft,
+  MissionDraftInput,
+  SettingsSnapshot
+} from '../shared/contracts'
 
 type Fetch = typeof globalThis.fetch
 export type SpawnProcess = typeof spawn
@@ -33,6 +38,22 @@ export class KernelClient {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(settings)
+    })
+  }
+
+  async createMission(input: MissionDraftInput): Promise<MissionDraft> {
+    return this.request<MissionDraft>('/api/missions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    })
+  }
+
+  async updateMission(id: string, input: MissionDraftInput): Promise<MissionDraft> {
+    return this.request<MissionDraft>(`/api/missions/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
     })
   }
 

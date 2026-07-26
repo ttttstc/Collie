@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'node:path'
 
 import { KernelClient, KernelSupervisor } from './kernel'
-import type { SettingsSnapshot } from '../shared/contracts'
+import type { MissionDraftInput, SettingsSnapshot } from '../shared/contracts'
 
 const kernelURL = process.env.COLLIE_KERNEL_URL ?? 'http://127.0.0.1:17400'
 const client = new KernelClient(kernelURL)
@@ -34,7 +34,7 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      preload: join(__dirname, '../preload/index.mjs')
+      preload: join(__dirname, '../preload/index.cjs')
     }
   })
   mainWindow.on('closed', () => {
@@ -59,6 +59,13 @@ app.whenReady().then(async () => {
   ipcMain.handle('kernel:get-bootstrap', () => client.getBootstrap())
   ipcMain.handle('kernel:update-settings', (_event, settings: SettingsSnapshot) =>
     client.updateSettings(settings)
+  )
+  ipcMain.handle('kernel:create-mission', (_event, input: MissionDraftInput) =>
+    client.createMission(input)
+  )
+  ipcMain.handle(
+    'kernel:update-mission',
+    (_event, id: string, input: MissionDraftInput) => client.updateMission(id, input)
   )
 
   createWindow()

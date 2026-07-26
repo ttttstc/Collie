@@ -51,6 +51,7 @@ func (s *Store) Close() error {
 
 func (s *Store) initialize() error {
 	statements := []string{
+		`PRAGMA foreign_keys = ON`,
 		`PRAGMA journal_mode = WAL`,
 		`CREATE TABLE IF NOT EXISTS app_settings (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -65,6 +66,37 @@ func (s *Store) initialize() error {
 		)`,
 		`INSERT OR IGNORE INTO kernel_meta (key, value) VALUES ('launch_count', 0)`,
 		`UPDATE kernel_meta SET value = value + 1 WHERE key = 'launch_count'`,
+		`CREATE TABLE IF NOT EXISTS missions (
+			id TEXT PRIMARY KEY,
+			title TEXT NOT NULL,
+			objective TEXT NOT NULL,
+			scope TEXT NOT NULL,
+			status TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS mission_constraints (
+			mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+			position INTEGER NOT NULL,
+			description TEXT NOT NULL,
+			PRIMARY KEY (mission_id, position)
+		)`,
+		`CREATE TABLE IF NOT EXISTS completion_requirements (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+			position INTEGER NOT NULL,
+			description TEXT NOT NULL,
+			UNIQUE (mission_id, position)
+		)`,
+		`CREATE TABLE IF NOT EXISTS mission_events (
+			id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+			event_type TEXT NOT NULL,
+			summary TEXT NOT NULL,
+			occurred_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS mission_events_timeline
+		 ON mission_events (mission_id, occurred_at)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {

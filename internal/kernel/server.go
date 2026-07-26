@@ -21,8 +21,9 @@ type KernelInfo struct {
 
 // Bootstrap is the desktop's initial authoritative snapshot.
 type Bootstrap struct {
-	Settings Settings   `json:"settings"`
-	Kernel   KernelInfo `json:"kernel"`
+	Settings Settings       `json:"settings"`
+	Kernel   KernelInfo     `json:"kernel"`
+	Missions []MissionDraft `json:"missions"`
 }
 
 // Server exposes the Kernel's local HTTP interface.
@@ -57,6 +58,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/bootstrap", s.bootstrap)
 	mux.HandleFunc("PUT /api/settings", s.updateSettings)
 	mux.HandleFunc("POST /api/shutdown", s.stop)
+	mux.HandleFunc("GET /api/missions", s.listMissions)
+	mux.HandleFunc("POST /api/missions", s.createMission)
+	mux.HandleFunc("GET /api/missions/{missionID}", s.getMission)
+	mux.HandleFunc("PUT /api/missions/{missionID}", s.updateMission)
+	mux.HandleFunc("GET /api/missions/{missionID}/events", s.listMissionEvents)
 	return mux
 }
 
@@ -75,12 +81,18 @@ func (s *Server) bootstrap(writer http.ResponseWriter, _ *http.Request) {
 		writeError(writer, err)
 		return
 	}
+	missions, err := s.store.ListMissionDrafts()
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
 	writeJSON(writer, http.StatusOK, Bootstrap{
 		Settings: settings,
 		Kernel: KernelInfo{
 			Status:      "running",
 			LaunchCount: launchCount,
 		},
+		Missions: missions,
 	})
 }
 
@@ -110,6 +122,95 @@ func (s *Server) stop(writer http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(writer, http.StatusAccepted, map[string]string{"status": "stopping"})
 	go s.shutdown()
+}
+
+func (s *Server) createMission(writer http.ResponseWriter, request *http.Request) {
+	var input MissionDraftInput
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 256<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid mission"})
+		return
+	}
+	if input.Title == "" ||
+		input.Objective == "" ||
+		input.Scope == "" ||
+		len(input.CompletionRequirements) == 0 {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "incomplete mission"})
+		return
+	}
+	mission, err := s.store.CreateMissionDraft(input)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusCreated, mission)
+}
+
+func (s *Server) listMissions(writer http.ResponseWriter, _ *http.Request) {
+	missions, err := s.store.ListMissionDrafts()
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, missions)
+}
+
+func (s *Server) getMission(writer http.ResponseWriter, request *http.Request) {
+	mission, err := s.store.GetMissionDraft(request.PathValue("missionID"))
+	if errors.Is(err, ErrMissionNotFound) {
+		writeJSON(writer, http.StatusNotFound, map[string]string{"error": "mission not found"})
+		return
+	}
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, mission)
+}
+
+func (s *Server) updateMission(writer http.ResponseWriter, request *http.Request) {
+	var input MissionDraftInput
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 256<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid mission"})
+		return
+	}
+	if input.Title == "" ||
+		input.Objective == "" ||
+		input.Scope == "" ||
+		len(input.CompletionRequirements) == 0 {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "incomplete mission"})
+		return
+	}
+	mission, err := s.store.UpdateMissionDraft(request.PathValue("missionID"), input)
+	if errors.Is(err, ErrMissionNotFound) {
+		writeJSON(writer, http.StatusNotFound, map[string]string{"error": "mission not found"})
+		return
+	}
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, mission)
+}
+
+func (s *Server) listMissionEvents(writer http.ResponseWriter, request *http.Request) {
+	missionID := request.PathValue("missionID")
+	if _, err := s.store.GetMissionDraft(missionID); errors.Is(err, ErrMissionNotFound) {
+		writeJSON(writer, http.StatusNotFound, map[string]string{"error": "mission not found"})
+		return
+	} else if err != nil {
+		writeError(writer, err)
+		return
+	}
+	events, err := s.store.ListMissionEvents(missionID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, events)
 }
 
 func writeError(writer http.ResponseWriter, err error) {
